@@ -50,7 +50,7 @@ def _add_render_options(p: argparse.ArgumentParser) -> None:
                         "works with a command to record or an existing .cast file")
     p.add_argument("-f", "--footer", action="store_true", help="show the last keystrokes in a footer row")
     p.add_argument("--footer-colors", nargs=2, metavar=("BG", "FG"), default=["#303030", "#f0f0f0"],
-                   help="footer background and text colors, also used by --annotate")
+                   help="footer background and text colors, also used by --annotate notes and modals")
     p.add_argument("-o", "--output", metavar="FILE", help="SVG output file")
     p.add_argument("--cursor", action="store_true", help="render the cursor")
     p.add_argument("--no-loop", action="store_true", help="play once instead of looping")
@@ -67,7 +67,7 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
                                   description="Record a terminal session as a small animated SVG.",
                                   epilog="Use 'svg_recorder FILE.cast' or 'svg_recorder render FILE.cast' "
                                          "to render a saved recording, and "
-                                         "'svg_recorder --annotate NOTES FILE.svg' to add timed notes to an SVG.")
+                                         "'svg_recorder --annotate NOTES FILE.svg' to add timed notes, pauses and titles to an SVG.")
     rec.add_argument("-v", "--version", action="version", version=f"svg_recorder {__version__}")
     rec.add_argument("-c", "--pre-commands", metavar="COMMANDS",
                      help="semicolon delimited shell commands to run before recording starts")
@@ -76,8 +76,9 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     rec.add_argument("--keep-recording", action="store_true",
                      help="keep the intermediate .cast file next to the SVG")
     rec.add_argument("-a", "--annotate", metavar="FILE",
-                     help="add a footer of timed notes to an existing SVG, given in place of the command; "
-                          "each line of FILE is a time (M:S or M:S.F) followed by the text to show from then on")
+                     help="apply timed annotations to an existing SVG, given in place of the command; "
+                          "each line of FILE is a time (M:S or M:S.F) followed by footer text, "
+                          "[sleep SECONDS] or [modal(SECONDS): TEXT]")
     _add_render_options(rec)
     rec.add_argument("command", nargs="?",
                      help="command to record; omit for an interactive shell. "
@@ -191,7 +192,7 @@ def _read_svg(path: Path) -> str:
 
 
 def _annotate(args: argparse.Namespace) -> int:
-    """Add the notes in args.annotate as a footer to the SVG named as the command."""
+    """Apply the annotation file args.annotate to the SVG named as the command."""
     if not args.command:
         return _fail("--annotate needs an existing .svg file to add the notes to")
     source = Path(args.command)
@@ -202,7 +203,7 @@ def _annotate(args: argparse.Namespace) -> int:
     if unused:
         return _fail(f"{', '.join(unused)} cannot be used with --annotate, which only adds notes to an SVG")
     try:
-        notes = load_annotations(args.annotate)
+        entries = load_annotations(args.annotate)
     except AnnotationError as e:
         return _fail(f"annotation file {args.annotate}: {e}")
     except (OSError, UnicodeDecodeError) as e:
@@ -213,14 +214,14 @@ def _annotate(args: argparse.Namespace) -> int:
     try:
         svg = _read_svg(source)
         duration = loop_duration(svg)
-        annotated = annotate_svg(svg, notes, (args.footer_colors[0], args.footer_colors[1]))
+        annotated = annotate_svg(svg, entries, (args.footer_colors[0], args.footer_colors[1]))
     except (OSError, EOFError, UnicodeDecodeError) as e:  # EOFError: a truncated .svgz
         return _fail(f"{source}: {e}")
     except SvgError as e:
         return _fail(f"{source}: {e}")
-    late = [t for t, _ in notes if duration is not None and t >= duration]
+    late = [e for e in entries if duration is not None and e.t >= duration]
     if late:
-        print(f"svg_recorder: left out {len(late)} note(s) timed at or after the end of the "
+        print(f"svg_recorder: left out {len(late)} annotation(s) timed at or after the end of the "
               f"{duration:g} second animation", file=sys.stderr)
     try:
         _write_outputs(annotated, output, args.gzip, args.html)

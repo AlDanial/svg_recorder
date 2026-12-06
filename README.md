@@ -17,9 +17,10 @@ the SVG.
 
     svg_recorder --annotate notes.txt demo.svg      # writes demo-annotated.svg
 
-adds a footer of timed notes below an existing SVG. Each line of the
-annotation file is a time offset, written `M:S` or `M:S.F`, followed by the
-text to show from that time until the next note:
+adds timed annotations to an existing SVG: notes in a footer below it, pauses,
+and titles shown in a box over it. Each line of the annotation file is a time
+offset, written `M:S` or `M:S.F`, followed by the text to show from that time
+until the next note:
 
     0:01.1  Hello
     0:05.5  welcome to this recording
@@ -30,6 +31,25 @@ this recording" until 0:09, where a time with no text blanks it again. Notes
 wider than the SVG wrap onto extra footer rows. `--footer-colors`, `-o`,
 `--gzip` and `--html` apply; an SVG that already has a footer gets the notes as
 a second one beneath it.
+
+A line can instead hold the recording still:
+
+    1:17  [modal(2.5): The Title]
+    2:35  [sleep 3.1]
+
+`[sleep 3.1]` holds the frame shown at 2:35 for 3.1 seconds before the next one
+appears. `[modal(2.5): The Title]` holds the frame shown at 1:17 for 2.5
+seconds while "The Title" appears in large type in a rounded box over the
+dimmed recording. The box takes about a fifth of the SVG's width and height,
+growing to fit longer text; `\n` in the text starts a new line, as in
+`[modal(3): this is line 1\nthis is line 2]`. The box uses the
+`--footer-colors`.
+
+All times in the annotation file are times in the SVG being annotated, as you
+see them when you play it: a pause moves everything after it later, so a note
+or pause after an earlier one keeps its place in the recording. Entries at the
+same time take effect in the order of their lines. In a looping SVG, entries at
+or after the end of the loop are left out with a warning.
 
 When the annotation file is read:
 
@@ -59,15 +79,16 @@ options:
   -F, --pre-commands-file FILE
                         file of shell commands to run before recording starts
   --keep-recording      keep the intermediate .cast file next to the SVG
-  -a, --annotate FILE   add a footer of timed notes to an existing SVG, given in place of the command;
-                        each line of FILE is a time (M:S or M:S.F) followed by the text to show from then on
+  -a, --annotate FILE   apply timed annotations to an existing SVG, given in place of the command; each
+                        line of FILE is a time (M:S or M:S.F) followed by footer text, [sleep SECONDS] or
+                        [modal(SECONDS): TEXT]
   -t, --time-delta SECONDS
                         seconds between frame captures (default 0.05)
   --time-compress X     shorten pauses spent waiting for a keystroke to at most X seconds; works with a
                         command to record or an existing .cast file
   -f, --footer          show the last keystrokes in a footer row
   --footer-colors BG FG
-                        footer background and text colors, also used by --annotate
+                        footer background and text colors, also used by --annotate notes and modals
   -o, --output FILE     SVG output file
   --cursor              render the cursor
   --no-loop             play once instead of looping

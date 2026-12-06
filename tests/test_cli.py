@@ -379,7 +379,7 @@ def test_annotate_warns_about_notes_after_the_end(tmp_path, monkeypatch, capsys)
     monkeypatch.chdir(tmp_path)
     source = _svg_to_annotate(tmp_path)
     assert cli.main(["-a", str(_notes(tmp_path, "0:01 seen\n1:00 late\n")), str(source)]) == 0
-    assert "left out 1 note(s)" in capsys.readouterr().err
+    assert "left out 1 annotation(s)" in capsys.readouterr().err
     out = (tmp_path / "demo-annotated.svg").read_text()
     assert "seen" in out and "late" not in out
 
@@ -415,3 +415,28 @@ def test_the_old_annotation_switch_is_gone(tmp_path, capsys):
         cli.main(["--annotation", "x", "true"])
     with pytest.raises(SystemExit):
         cli.main(["render", str(make_cast(tmp_path / "a.cast")), "-a", "x"])
+
+
+def test_annotate_with_sleeps_and_modals(tmp_path, monkeypatch, capsys):
+    import re
+    monkeypatch.chdir(tmp_path)
+    source = _svg_to_annotate(tmp_path)                       # loops every 6.05 s
+    notes = _notes(tmp_path, "0:01 [modal(1.5):  The Title\\nsecond line]\n"
+                             "0:02 Hello\n"
+                             "0:03 [sleep 2]\n"
+                             "0:07 [sleep 1]\n")               # past the end: left out
+    assert cli.main(["-a", str(notes), str(source), "--html"]) == 0
+    assert "left out 1 annotation(s)" in capsys.readouterr().err
+    out = (tmp_path / "demo-annotated.svg").read_text()
+    assert _loop_seconds(tmp_path / "demo-annotated.svg") == 9.55
+    assert re.findall(r'font-weight:bold;fill:#f0f0f0">([^<]+)</text>', out) == ["The Title", "second line"]
+    assert ">Hello</text>" in out and 'height="68"' in out
+    assert ">The Title</text>" in (tmp_path / "demo-annotated.html").read_text()
+
+
+def test_annotate_reports_a_malformed_pause(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    source = _svg_to_annotate(tmp_path)
+    assert cli.main(["-a", str(_notes(tmp_path, "0:01 ok\n0:02 [sleep soon]\n")), str(source)]) == 2
+    err = capsys.readouterr().err
+    assert "notes.txt" in err and "line 2" in err and "[sleep SECONDS]" in err

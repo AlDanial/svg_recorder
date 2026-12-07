@@ -3,11 +3,12 @@ import re
 import pytest
 
 from svg_recorder.annotations import (AnnotationError, Note, Pause, SvgError, annotate_svg,
-                                      load_annotations, loop_duration, parse_annotations, parse_time)
+                                      load_annotations, parse_annotations, parse_time)
 from svg_recorder.asciicast import Header
 from svg_recorder.palette import KITTY_DEFAULT
 from svg_recorder.render import RenderOptions, render_events
 from svg_recorder.svgwriter import check_self_contained
+from svg_recorder.svgformat import svg_timing
 
 HEADER = Header(20, 3, 0, KITTY_DEFAULT)                      # 160 x 51 px
 EVENTS = [(0.0, "o", b"hello"), (8.0, "o", b"\r\nbye")]       # loops every 10 s
@@ -15,6 +16,22 @@ EVENTS = [(0.0, "o", b"hello"), (8.0, "o", b"\r\nbye")]       # loops every 10 s
 
 def svg(**opts):
     return render_events(HEADER, EVENTS, RenderOptions(**opts))
+
+
+def length(out):
+    """(seconds, loops) of an SVG."""
+    timing = svg_timing(out)
+    return timing.duration, timing.loop
+
+
+def group_of(out, text):
+    """The timed class of the group that draws `text`."""
+    return re.findall(r'<g class="(t\d+)">', out[:out.index(f">{text}</text>")])[-1]
+
+
+def shown(out, name):
+    """When class `name` turns visible (True) or hidden (False), in seconds."""
+    return [(round(t, 2), v) for t, v in svg_timing(out).classes[name]]
 
 
 def test_parse_time_accepts_minutes_seconds_and_fractions():
@@ -60,34 +77,39 @@ def test_footer_row_is_added_below_the_svg():
 
 def test_notes_appear_at_their_times_in_a_looping_svg():
     src = svg()
-    assert loop_duration(src) == 10.0
+    assert length(src) == (10.0, True)
     out = annotate_svg(src, [Note(1.1, "Hello"), Note(5.5, "welcome")])
-    assert ".n1{animation:n1 10s steps(1,end) infinite}@keyframes n1{0%{visibility:hidden}11%{visibility:visible}}" in out
-    assert "@keyframes n2{0%{visibility:hidden}55%{visibility:visible}}" in out
+    hello, welcome = group_of(out, "Hello"), group_of(out, "welcome")
+    assert (hello, welcome) == ("t2", "t3")                    # numbered after the frame's t1
+    assert ".t2{animation:t2 10s steps(1,end) infinite}@keyframes t2{0%{visibility:hidden}11%{visibility:visible}}" in out
+    assert shown(out, welcome) == [(0.0, False), (5.5, True)]
     # Each note repaints the footer, so the later one covers the earlier one.
-    first, second = out.index('<g class="n1">'), out.index('<g class="n2">')
+    first, second = out.index(f'<g class="{hello}">'), out.index(f'<g class="{welcome}">')
     assert first < second
     assert out[first:second].count("<rect") == 1 and ">Hello</text>" in out[first:second]
     # Before the first note the footer is the bare background.
     assert out.index('y="51" width="160" height="17"') < first
 
 
-def test_notes_use_delays_in_a_play_once_svg():
+def test_notes_in_a_play_once_svg_and_past_its_end():
     src = svg(loop=False)
-    assert loop_duration(src) is None
-    out = annotate_svg(src, [Note(1.5, "Hello"), Note(25.0, "after the end is fine here")])
-    assert ".n1{visibility:hidden;animation:n1 1ms steps(1,start) 1.5s forwards}@keyframes n1{to{visibility:visible}}" in out
-    assert "steps(1,start) 25s forwards" in out
+    assert length(src) == (10.0, False)
+    out = annotate_svg(src, [Note(1.5, "Hello"), Note(25.0, "after the end")])
+    assert length(out) == (27.0, False)                        # grows to show it, then holds 2 s
+    assert shown(out, group_of(out, "Hello")) == [(0.0, False), (1.5, True)]
+    assert shown(out, group_of(out, "after the end")) == [(0.0, False), (25.0, True)]
+    assert shown(out, "t1") == [(0.0, False), (8.0, True)]     # the frame keeps its time
+    assert "forwards" in out and "infinite" not in out
 
 
 def test_a_note_at_time_zero_is_visible_from_the_start():
     out = annotate_svg(svg(), [Note(0.0, "intro")])
-    assert ">intro</text>" in out and "n1" not in out
+    assert ">intro</text>" in out and '<g class="t2"' not in out
 
 
 def test_a_note_without_text_blanks_the_footer():
     out = annotate_svg(svg(), [Note(1.0, "Hello"), Note(2.0, "")])
-    assert re.search(r'<g class="n2"><rect [^>]*/></g></svg>$', out)
+    assert re.search(r'<g class="t\d+"><rect [^>]*/></g></svg>$', out)
 
 
 def test_notes_past_the_end_of_the_loop_are_left_out():
@@ -115,15 +137,16 @@ def test_annotating_twice_stacks_a_second_footer():
     assert 'height="85"' in once
     twice = annotate_svg(once, [Note(2.0, "second"), Note(3.0, "third")])
     assert 'height="102" viewBox="0 0 160 102"' in twice
-    assert twice.count(".n1{") == 1 and ".n2{" in twice and ".n3{" in twice
-    assert '<g class="n1"><rect x="0" y="68"' in twice and '<g class="n2"><rect x="0" y="85"' in twice
+    first, second, third = (group_of(twice, text) for text in ("first", "second", "third"))
+    assert len({first, second, third}) == 3
+    assert f'<g class="{first}"><rect x="0" y="68"' in twice and f'<g class="{second}"><rect x="0" y="85"' in twice
     assert twice.count("</style>") == 1
 
 
 def test_an_svg_without_a_style_element_gets_one():
     plain = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="17" viewBox="0 0 80 17"><rect/></svg>'
     out = annotate_svg(plain, [Note(1.0, "x")])
-    assert out.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="34" viewBox="0 0 80 34"><style>.n1{')
+    assert out.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="34" viewBox="0 0 80 34"><style>.t1{')
 
 
 def test_text_that_is_not_a_sized_svg_is_rejected():
@@ -147,14 +170,6 @@ def test_parse_annotations_ignores_indentation_blank_lines_and_comments():
 
 
 # ----- pauses: [sleep S] and [modal(S): text] -----------------------------------
-
-def keyframe_times(out, name):
-    """The times in seconds at which animation `name` changes visibility in a looping SVG."""
-    duration = float(re.search(rf"animation:{name} ([\d.]+)s", out).group(1))
-    body = re.search(rf"@keyframes {name}\{{(.*?)\}}\}}", out).group(1)
-    return [(round(float(p) * duration / 100, 2), v)
-            for p, v in re.findall(r"([\d.]+)%\{visibility:(\w+)", body)]
-
 
 def test_parse_sleep_and_modal_entries():
     text = ("2:35 [sleep 3.1]\n"
@@ -183,47 +198,48 @@ def test_parse_rejects_malformed_pauses(entry, message):
 
 def test_a_sleep_moves_later_frames_and_stretches_the_loop():
     src = svg()                                               # 10 s loop, second frame at 8 s
-    assert keyframe_times(src, "a1") == [(0.0, "hidden"), (8.0, "visible")]
+    assert shown(src, "t1") == [(0.0, False), (8.0, True)]
     out = annotate_svg(src, [Pause(5.0, 2.0)])
-    assert keyframe_times(out, "a1") == [(0.0, "hidden"), (10.0, "visible")]
-    assert loop_duration(out) == 12.0
+    assert shown(out, "t1") == [(0.0, False), (10.0, True)]
+    assert length(out) == (12.0, True)
     assert 'height="51"' in out and out.count("<g") == src.count("<g")   # no notes: no footer, nothing drawn
 
 
 def test_a_frame_at_the_sleep_time_is_the_one_held():
     out = annotate_svg(svg(), [Pause(8.0, 2.0)])
-    assert keyframe_times(out, "a1") == [(0.0, "hidden"), (8.0, "visible")]
-    assert loop_duration(out) == 12.0
+    assert shown(out, "t1") == [(0.0, False), (8.0, True)]
+    assert length(out) == (12.0, True)
 
 
 def test_a_sleep_moves_later_frames_in_a_play_once_svg():
     src = svg(loop=False)
-    assert ".t1{animation-delay:8s}" in src
-    assert ".t1{animation-delay:10.5s}" in annotate_svg(src, [Pause(1.0, 0.5), Pause(5.0, 2.0)])
-    assert ".t1{animation-delay:8s}" in annotate_svg(src, [Pause(8.0, 2.0)])
+    out = annotate_svg(src, [Pause(1.0, 0.5), Pause(5.0, 2.0)])
+    assert shown(out, "t1") == [(0.0, False), (10.5, True)] and length(out) == (12.5, False)
+    assert shown(annotate_svg(src, [Pause(8.0, 2.0)]), "t1") == [(0.0, False), (8.0, True)]
 
 
 def test_sleeps_only_rewrite_the_style_sheet():
-    events = [(0.0, "o", b"50%{ animation-delay:5s"), (8.0, "o", b"!")]
+    events = [(0.0, "o", b".t1{animation:t1 9s} 50%{"), (8.0, "o", b"!")]
     wide = Header(40, 3, 0, KITTY_DEFAULT)
-    out = annotate_svg(render_events(wide, events, RenderOptions(loop=False)), [Pause(1.0, 2.0)])
-    assert ">50%{ animation-delay:5s</text>" in out and ".t1{animation-delay:10s}" in out
+    out = annotate_svg(render_events(wide, events, RenderOptions()), [Pause(1.0, 2.0)])
+    assert ">.t1{animation:t1 9s} 50%{</text>" in out and shown(out, "t1") == [(0.0, False), (10.0, True)]
 
 
 def test_notes_after_a_pause_move_later_and_same_time_entries_keep_file_order():
     entries = parse_annotations("0:05 before\n0:05 [sleep 2]\n0:05 after\n0:06 later\n")
     out = annotate_svg(svg(), entries)
-    assert keyframe_times(out, "n1") == [(0.0, "hidden"), (5.0, "visible")]
-    assert keyframe_times(out, "n2") == [(0.0, "hidden"), (7.0, "visible")]
-    assert keyframe_times(out, "n3") == [(0.0, "hidden"), (8.0, "visible")]
+    assert shown(out, group_of(out, "before")) == [(0.0, False), (5.0, True)]
+    assert shown(out, group_of(out, "after")) == [(0.0, False), (7.0, True)]
+    assert shown(out, group_of(out, "later")) == [(0.0, False), (8.0, True)]
 
 
 def test_a_modal_shows_for_its_pause_in_a_looping_svg():
     out = annotate_svg(svg(), [Pause(4.0, 2.0, ("The Title",))])
-    assert loop_duration(out) == 12.0
-    assert keyframe_times(out, "m1") == [(0.0, "hidden"), (4.0, "visible"), (6.0, "hidden")]
-    assert keyframe_times(out, "a1") == [(0.0, "hidden"), (10.0, "visible")]
-    group = re.search(r'<g class="m1">(.*?)</g>', out).group(1)
+    assert length(out) == (12.0, True)
+    modal = group_of(out, "The Title")
+    assert shown(out, modal) == [(0.0, False), (4.0, True), (6.0, False)]
+    assert shown(out, "t1") == [(0.0, False), (10.0, True)]
+    group = re.search(rf'<g class="{modal}">(.*?)</g>', out).group(1)
     assert group.startswith('<rect width="160" height="51" style="fill:#000;fill-opacity:0.45"/>')
     assert 'rx="' in group and "stroke:#f0f0f0" in group and "fill:#303030" in group
     assert ">The Title</text>" in group and 'text-anchor="middle"' in group
@@ -233,15 +249,17 @@ def test_a_modal_shows_for_its_pause_in_a_looping_svg():
 
 def test_a_modal_at_the_start_is_visible_at_once():
     out = annotate_svg(svg(), [Pause(0.0, 1.5, ("hi",))])
-    assert keyframe_times(out, "m1") == [(0.0, "visible"), (1.5, "hidden")]
+    assert shown(out, group_of(out, "hi")) == [(0.0, True), (1.5, False)]
 
 
 def test_a_modal_in_a_play_once_svg_shows_then_hides():
     out = annotate_svg(svg(loop=False), [Pause(4.0, 2.0, ("hi",))])
-    assert (".m1{visibility:hidden;animation:m1 1ms steps(1,start) 4s forwards,"
-            "m1h 1ms steps(1,start) 6s forwards}") in out
-    assert "@keyframes m1{to{visibility:visible}}@keyframes m1h{to{visibility:hidden}}" in out
-    assert ".t1{animation-delay:10s}" in out
+    assert length(out) == (12.0, False)
+    # It ends hidden, so its last keyframe says so; otherwise a play-once SVG
+    # would end on the element's own state, which is visible.
+    assert ".t2{animation:t2 12s steps(1,end) forwards}@keyframes t2{0%{visibility:hidden}" \
+           "33.333%{visibility:visible}50%{visibility:hidden}100%{visibility:hidden}}" in out
+    assert shown(out, "t1") == [(0.0, False), (10.0, True)]
 
 
 def test_pauses_past_the_end_of_the_loop_are_left_out():
@@ -251,15 +269,13 @@ def test_pauses_past_the_end_of_the_loop_are_left_out():
 
 def test_annotating_an_annotated_svg_moves_its_notes_and_modals_too():
     once = annotate_svg(svg(), [Note(1.0, "note"), Pause(2.0, 2.0, ("modal",))])   # loop: 12 s
-    twice = annotate_svg(once, [Pause(0.5, 1.0)])                                   # loop: 13 s
-    assert loop_duration(twice) == 13.0
-    assert keyframe_times(twice, "n1") == [(0.0, "hidden"), (2.0, "visible")]
-    assert keyframe_times(twice, "m2") == [(0.0, "hidden"), (3.0, "visible"), (5.0, "hidden")]
-    assert keyframe_times(twice, "a1") == [(0.0, "hidden"), (11.0, "visible")]
-    once = annotate_svg(svg(loop=False), [Note(1.0, "note"), Pause(2.0, 2.0, ("modal",))])
-    twice = annotate_svg(once, [Pause(0.5, 1.0)])
-    assert "steps(1,start) 2s forwards}" in twice                                   # the note
-    assert "m2 1ms steps(1,start) 3s forwards,m2h 1ms steps(1,start) 5s forwards" in twice
+    for loop in (True, False):
+        once = annotate_svg(svg(loop=loop), [Note(1.0, "note"), Pause(2.0, 2.0, ("modal",))])
+        twice = annotate_svg(once, [Pause(0.5, 1.0)])
+        assert length(once) == (12.0, loop) and length(twice) == (13.0, loop)
+        assert shown(twice, group_of(twice, "note")) == [(0.0, False), (2.0, True)]
+        assert shown(twice, group_of(twice, "modal")) == [(0.0, False), (3.0, True), (5.0, False)]
+        assert shown(twice, "t1") == [(0.0, False), (11.0, True)]
 
 
 def _boxes(markup):

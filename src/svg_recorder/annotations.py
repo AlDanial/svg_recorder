@@ -12,11 +12,12 @@ import re
 import textwrap
 from html import escape
 from pathlib import Path
-from typing import Callable, NamedTuple, Union
+from typing import NamedTuple, Union
 
 from wcwidth import wcswidth
 
-from .svgwriter import BASELINE, fmt
+from .svgwriter import BASELINE
+from .svgformat import HOLD, Change, SvgError, Timing, fmt, split_timing, svg_element, timing_css
 
 CELL = (8, 17)  # the cell size svg_recorder draws with
 
@@ -43,10 +44,6 @@ class AnnotationError(ValueError):
     def __init__(self, line_no: int, reason: str):
         super().__init__(f"line {line_no}: {reason}")
         self.line_no = line_no
-
-
-class SvgError(ValueError):
-    """An SVG that annotations cannot be added to."""
 
 
 _TIME = re.compile(r"(?:(\d+):)?(\d+(?:\.\d*)?)$")
@@ -119,66 +116,9 @@ def load_annotations(path: str | Path) -> list[Entry]:
     return parse_annotations(Path(path).read_text(encoding="utf-8"))
 
 
-_SVG_TAG = re.compile(r"<svg\b[^>]*>")
-_LOOP = re.compile(r"animation:[anm]\d+ ([\d.]+)s steps\(1,end\) infinite")
-_SERIAL = re.compile(r"\.[nm](\d+)\{")
-_STYLE = re.compile(r"(<style>)(.*?)(</style>)", re.S)
-# The timed parts of a style sheet that svg_recorder writes:
-_PERCENT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)%\{")                          # looping keyframe
-_LOOP_LEN = re.compile(r"(animation:\w+ )(\d+(?:\.\d+)?)(s steps\(1,end\) infinite)")
-_DELAY = re.compile(r"(animation-delay:)(\d+(?:\.\d+)?)(s)")                     # play-once frame
-_START = re.compile(r"(steps\(1,start\) )(\d+(?:\.\d+)?)(s forwards)")           # play-once note
+_STYLE = re.compile(r"<style>(.*?)</style>", re.S)
 
 BACKDROP = "fill:#000;fill-opacity:0.45"
-
-
-def loop_duration(svg: str) -> float | None:
-    """The length of a looping animation in seconds, or None if it plays once."""
-    m = _LOOP.search(svg)
-    return float(m.group(1)) if m else None
-
-
-def _number_attr(tag: str, name: str) -> float:
-    m = re.search(rf'\s{name}="([\d.]+)"', tag)
-    if not m:
-        raise SvgError(f"the <svg> element has no numeric {name}")
-    return float(m.group(1))
-
-
-def _retime_css(css: str, shift: Callable[[float], float],
-                duration: float | None, new_duration: float | None) -> str:
-    """Move every time in a style sheet through `shift`, and stretch a loop to new_duration."""
-    def sub(pattern: re.Pattern, f: Callable[[float], float], text: str) -> str:
-        return pattern.sub(lambda m: m.group(1) + fmt(f(float(m.group(2)))) + m.group(3), text)
-
-    if duration is not None and new_duration is not None:
-        css = _PERCENT.sub(lambda m: fmt(100.0 * shift(float(m.group(1)) * duration / 100.0)
-                                         / new_duration) + "%{", css)
-        css = sub(_LOOP_LEN, lambda _: new_duration, css)
-    else:
-        css = sub(_DELAY, shift, css)
-        css = sub(_START, shift, css)
-    return css
-
-
-def _timing_css(name: str, start: float, stop: float | None, duration: float | None) -> str:
-    """Show elements of class `name` from `start` until `stop`, or to the end if stop is None."""
-    if duration is not None:
-        frames = "0%{visibility:hidden}" if start > 0 else ""
-        frames += f"{fmt(100.0 * start / duration)}%{{visibility:visible}}"
-        if stop is not None:
-            frames += f"{fmt(100.0 * stop / duration)}%{{visibility:hidden}}"
-        return (f".{name}{{animation:{name} {fmt(duration)}s steps(1,end) infinite}}"
-                f"@keyframes {name}{{{frames}}}")
-    # steps(1,start) for the reason given in SvgWriter.to_string.  Of two
-    # animations that have both run, the later one in the list wins.
-    show = f"{name} 1ms steps(1,start) {fmt(start)}s forwards"
-    css = f"@keyframes {name}{{to{{visibility:visible}}}}"
-    if stop is None:
-        return f".{name}{{visibility:hidden;animation:{show}}}" + css
-    hide = f"{name}h 1ms steps(1,start) {fmt(stop)}s forwards"
-    return (f".{name}{{visibility:hidden;animation:{show},{hide}}}" + css
-            + f"@keyframes {name}h{{to{{visibility:hidden}}}}")
 
 
 def _text_width(line: str) -> int:
@@ -229,23 +169,21 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
     Notes go in a footer below the SVG, as many rows tall as the longest note
     needs once wrapped to its width; with no notes no footer is added.  Each
     pause holds the recording still: frames and entries after it, in time or
-    in file order at the same time, move later by its length, and a looping
-    SVG's loop grows to match.  A modal is drawn over the SVG for its pause.
-    Entry times are times in `svg` as it is.  In a looping SVG an entry at or
-    past the loop's end would never be seen and is left out.
+    in file order at the same time, move later by its length, and the SVG
+    grows to match.  A modal is drawn over the SVG for its pause.  Entry times
+    are times in `svg` as it is.  In a looping SVG an entry at or past the
+    loop's end would never be seen and is left out; a play-once SVG grows to
+    reach it.
     """
-    tag_match = _SVG_TAG.search(svg)
-    end = svg.rfind("</svg>")
-    if not tag_match or end < 0:
-        raise SvgError("no <svg> element found")
+    tag_match, width, height, end = svg_element(svg)
     tag = tag_match.group(0)
-    width, height = _number_attr(tag, "width"), _number_attr(tag, "height")
-    if not re.search(r'\sviewBox="[^"]*"', tag):
-        raise SvgError("the <svg> element has no viewBox")
+    inner = svg[tag_match.end():end]
+    style = _STYLE.search(inner)
+    timing, static_css = split_timing(style.group(1)) if style else (Timing(), "")
 
-    duration = loop_duration(svg)
+    duration = timing.duration
     entries = sorted(entries, key=lambda entry: entry.t)
-    if duration is not None:
+    if duration is not None and timing.loop:
         entries = [e for e in entries if e.t < duration]
 
     # Output time of each entry, and the pauses as (input time, seconds).
@@ -257,31 +195,28 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
         if isinstance(entry, Pause):
             pauses.append((entry.t, entry.seconds))
             added += entry.seconds
-    new_duration = duration + added if duration is not None else None
 
-    inner = svg[tag_match.end():end]
-    if pauses:
-        # Frame times are read back from rounded percentages or delays; a frame
-        # within `eps` of a pause is the one shown during it, not one after it.
+    if pauses and timing.classes:
+        # Times are read back from rounded percentages; a frame within `eps`
+        # of a pause is the one shown during it, not one after it.
         eps = 0.001 + (duration or 0.0) * 1e-5
 
         def shift(t: float) -> float:
             return t + sum(seconds for at, seconds in pauses if t > at + eps)
 
-        inner = _STYLE.sub(lambda m: m.group(1) + _retime_css(m.group(2), shift, duration, new_duration)
-                           + m.group(3), inner)
+        timing.classes = {name: [(shift(t), v) for t, v in changes]
+                          for name, changes in timing.classes.items()}
 
-    css: list[str] = []
     parts: list[str] = []
-    serial = max([int(n) for n in _SERIAL.findall(svg)] + [0])
+    serial = max([int(name[1:]) for name in timing.classes] + [0])
 
-    def timed_group(start: float, stop: float | None, body: str) -> str:
+    def timed_group(changes: list[Change], body: str) -> str:
         nonlocal serial
-        if start <= 0 and stop is None:
+        if changes == [(0.0, True)] or not changes:
             return body
         serial += 1
-        name = f"{'m' if stop is not None else 'n'}{serial}"
-        css.append(_timing_css(name, start, stop, new_duration))
+        name = f"t{serial}"
+        timing.classes[name] = changes
         return f'<g class="{name}">{body}</g>'
 
     cw, ch = cell
@@ -289,7 +224,7 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
     foot_h = 0
     if notes:
         cols = max(1, int(width) // cw)
-        wrapped = [(t, textwrap.wrap(note.text, cols)) for t, note in notes]
+        wrapped = [(max(t, 0.0), textwrap.wrap(note.text, cols)) for t, note in notes]
         foot_h = max(len(lines) for _, lines in wrapped + [(0, [""])]) * ch
         bg, fg = (escape(c, quote=True) for c in colors)
         back = f'<rect x="0" y="{fmt(height)}" width="{fmt(width)}" height="{foot_h}" style="fill:{bg}"/>'
@@ -299,19 +234,29 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
                 f'<text x="0" y="{fmt(height + i * ch + BASELINE)}" textLength="{len(line) * cw}" '
                 f'style="fill:{fg}">{escape(line, quote=False)}</text>'
                 for i, line in enumerate(lines))
-            parts.append(timed_group(t, None, body))
+            parts.append(timed_group([(t, True)], body))
 
     for t, pause in timed:
         if isinstance(pause, Pause) and pause.lines:
-            parts.append(timed_group(t, t + pause.seconds, modal_markup(pause.lines, width, height, colors)))
+            parts.append(timed_group([(t, True), (t + pause.seconds, False)],
+                                     modal_markup(pause.lines, width, height, colors)))
+
+    # The new length: a loop grows by its pauses; a play-once SVG, or one that
+    # never changed, also grows to show its last entry before a final hold.
+    new_duration = (duration or 0.0) + added
+    if duration is None or not timing.loop:
+        last = max([t + (e.seconds if isinstance(e, Pause) else 0.0) for t, e in timed] + [0.0])
+        if last >= new_duration:
+            new_duration = last + HOLD
+    timing.duration = new_duration
+    css = static_css + timing_css(timing) if timing.classes else static_css
 
     if foot_h:
         new_height = fmt(height + foot_h)
         tag = re.sub(r'(\sheight=")[\d.]+(")', rf"\g<1>{new_height}\g<2>", tag, count=1)
         tag = re.sub(r'(\sviewBox=")[^"]*(")', rf"\g<1>0 0 {fmt(width)} {new_height}\g<2>", tag, count=1)
-    if "</style>" in inner:
-        head, _, rest = inner.partition("</style>")
-        inner = head + "".join(css) + "</style>" + rest
+    if style:
+        inner = inner[:style.start(1)] + css + inner[style.end(1):]
     elif css:
-        inner = f"<style>{''.join(css)}</style>" + inner
+        inner = f"<style>{css}</style>" + inner
     return svg[:tag_match.start()] + tag + inner + "".join(parts) + svg[end:]

@@ -35,11 +35,13 @@ def test_one_row_patch_positions_and_erase_rect():
     w = SvgWriter(KITTY_DEFAULT, 10, 3)
     w.add_frame(0.0, [patch(2, 1, ["ab"], erase=True)])
     svg = w.to_string()
-    assert '<rect x="16" y="17" width="16" height="17" class="e"/>' in svg
+    # The erase rect is filled by the class of the terminal's own background.
+    m = re.search(r'<rect x="16" y="17" width="16" height="17" class="(g\d+)"/>', svg)
+    assert m and f".{m.group(1)}{{fill:{KITTY_DEFAULT.bg}}}" in svg
     assert '<text x="16" y="30" textLength="16">ab</text>' in svg
     w = SvgWriter(KITTY_DEFAULT, 10, 3)
     w.add_frame(0.0, [patch(2, 1, ["ab"])])
-    assert 'class="e"' not in w.to_string()
+    assert "<rect x=" not in w.to_string() and ".e{" not in w.to_string()
 
 
 def test_multi_row_patch_emits_one_text_per_row():
@@ -113,7 +115,7 @@ def test_fully_empty_row_patch_emits_no_text():
     w.add_frame(0.0, [Patch(0, 0, 1, ((cell(""),),), True)])
     svg = w.to_string()
     assert "<text" not in svg
-    assert 'class="e"' in svg          # the erase rect is still emitted
+    assert re.search(r'<rect x="0" y="0" width="8" height="17" class="g\d+"/>', svg)   # still erased
 
     # nothing to draw at all: no element, and no timing class for it either
     w = SvgWriter(KITTY_DEFAULT, 10, 2)
@@ -160,23 +162,23 @@ def test_loop_timing_classes_and_keyframes():
     w.add_frame(3.0, [patch(0, 0, ["c"]), patch(0, 1, ["d"])])
     svg = w.to_string()
     # duration = 3 + 2 = 5 s; 1.0 s is 20%, 3.0 s is 60%
-    assert '.t1{animation:a1 5s steps(1,end) infinite}' in svg
-    assert '@keyframes a1{0%{visibility:hidden}20%{visibility:visible}}' in svg
-    assert '@keyframes a2{0%{visibility:hidden}60%{visibility:visible}}' in svg
+    assert '.t1{animation:t1 5s steps(1,end) infinite}' in svg
+    assert '@keyframes t1{0%{visibility:hidden}20%{visibility:visible}}' in svg
+    assert '@keyframes t2{0%{visibility:hidden}60%{visibility:visible}}' in svg
     assert svg.count('class="t2"') == 2
     assert '<g class="t1">' in svg
     assert 'class="t0"' not in svg          # frame at t=0 needs no class
 
 
-def test_no_loop_uses_delays():
-    w = SvgWriter(KITTY_DEFAULT, 10, 2, loop=False)
+def test_no_loop_times_frames_like_a_loop_that_stops_at_the_end():
+    w = SvgWriter(KITTY_DEFAULT, 10, 2, loop=False, hold=2.0)
     w.add_frame(0.0, [patch(0, 0, ["a"])])
     w.add_frame(1.25, [patch(0, 0, ["b"])])
     svg = w.to_string()
-    assert '[class^=t]{visibility:hidden;animation:s 1ms steps(1,start) forwards}' in svg
-    assert '@keyframes s{to{visibility:visible}}' in svg
-    assert '.t1{animation-delay:1.25s}' in svg
-    assert 'infinite' not in svg
+    # duration = 1.25 + 2 = 3.25 s; 1.25 s is 38.462%
+    assert '.t1{animation:t1 3.25s steps(1,end) forwards}' in svg
+    assert '@keyframes t1{0%{visibility:hidden}38.462%{visibility:visible}}' in svg
+    assert 'infinite' not in svg and 'animation-delay' not in svg and '[class' not in svg
 
 
 def test_duration_clamped_against_zero_and_short_values():
@@ -186,7 +188,7 @@ def test_duration_clamped_against_zero_and_short_values():
     svg = w.to_string(duration=0)  # must not raise ZeroDivisionError
     assert svg
     svg2 = w.to_string(duration=0.5)  # shorter than last frame time
-    assert '@keyframes a1{0%{visibility:hidden}100%{visibility:visible}}' in svg2
+    assert '@keyframes t1{0%{visibility:hidden}100%{visibility:visible}}' in svg2
     assert '200%' not in svg2
 
 

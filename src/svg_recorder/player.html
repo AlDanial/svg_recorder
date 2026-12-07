@@ -7,7 +7,7 @@
 <title>%TITLE%</title>
 <style>
 /* The inlined recording brings a document-wide stylesheet (text, .b, .i, .u,
-   .e, .fN, .gN, .tN), so everything here is addressed by id, never by class. */
+   .fN, .gN, .tN), so everything here is addressed by id, never by class. */
 :root{
   --term:#202124;--page:#141517;--chrome:#2b2c30;
   --ink:#e8eaed;--muted:rgba(232,234,237,.56);--line:rgba(255,255,255,.14);
@@ -146,10 +146,9 @@ body{
     }
   }
 
-  /* A looping recording gives every frame one endless animation of the same
-     length.  A play-once recording gives every frame a 1 ms animation with its
-     own delay, so each one ends at a different time, and the page keeps time
-     by the one that ends last. */
+  /* Every timed element has one animation as long as the whole recording:
+     endless in a looping recording, run once in a play-once one.  The page
+     keeps time by the animation that ends last. */
   const list = rec.getAnimations({subtree: true});
   const timing = list.map(a => a.effect.getComputedTiming());
   const looping = timing.some(t => t.iterations === Infinity);

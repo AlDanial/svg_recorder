@@ -80,7 +80,7 @@ def render_events(header: Header, events: list[Event], opts: RenderOptions) -> s
     # The loop must outlast the last drawn frame, which may be the footer's
     # bold revert after the last recorded event.
     duration = max(sampler.end_time, last_frame_time) + opts.hold
-    return writer.to_string(duration if opts.loop else None)
+    return writer.to_string(duration)
 
 
 def render_cast(path: str | Path, opts: RenderOptions) -> str:

@@ -10,11 +10,13 @@ from datetime import datetime
 from pathlib import Path
 
 from . import __version__
-from .annotations import AnnotationError, SvgError, annotate_svg, load_annotations, loop_duration
+from .annotations import AnnotationError, annotate_svg, load_annotations
 from .asciicast import CastError
+from .combine import combine, read_clip
 from .html import wrap_svg
 from .recorder import RecordError, get_recorder
 from .render import RenderOptions, render_cast
+from .svgformat import SvgError, svg_timing
 
 
 def default_output_name(now: datetime | None = None, gzip: bool = False) -> str:
@@ -66,8 +68,9 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     rec = argparse.ArgumentParser(prog="svg_recorder",
                                   description="Record a terminal session as a small animated SVG.",
                                   epilog="Use 'svg_recorder FILE.cast' or 'svg_recorder render FILE.cast' "
-                                         "to render a saved recording, and "
-                                         "'svg_recorder --annotate NOTES FILE.svg' to add timed notes, pauses and titles to an SVG.")
+                                         "to render a saved recording, "
+                                         "'svg_recorder --annotate NOTES FILE.svg' to add timed notes, pauses and titles to an SVG, "
+                                         "and 'svg_recorder --combine A.svg B.svg ...' to join SVGs.")
     rec.add_argument("-v", "--version", action="version", version=f"svg_recorder {__version__}")
     rec.add_argument("-c", "--pre-commands", metavar="COMMANDS",
                      help="semicolon delimited shell commands to run before recording starts")
@@ -79,6 +82,8 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
                      help="apply timed annotations to an existing SVG, given in place of the command; "
                           "each line of FILE is a time (M:S or M:S.F) followed by footer text, "
                           "[sleep SECONDS] or [modal(SECONDS): TEXT]")
+    rec.add_argument("--combine", nargs="+", metavar="SVG",
+                     help="join two or more SVGs into one that plays them in the order given")
     _add_render_options(rec)
     rec.add_argument("command", nargs="?",
                      help="command to record; omit for an interactive shell. "
@@ -213,18 +218,52 @@ def _annotate(args: argparse.Namespace) -> int:
         return _fail(clash)
     try:
         svg = _read_svg(source)
-        duration = loop_duration(svg)
+        timing = svg_timing(svg)
         annotated = annotate_svg(svg, entries, (args.footer_colors[0], args.footer_colors[1]))
     except (OSError, EOFError, UnicodeDecodeError) as e:  # EOFError: a truncated .svgz
         return _fail(f"{source}: {e}")
     except SvgError as e:
         return _fail(f"{source}: {e}")
-    late = [e for e in entries if duration is not None and e.t >= duration]
+    duration = timing.duration
+    late = [e for e in entries if timing.loop and duration is not None and e.t >= duration]
     if late:
         print(f"svg_recorder: left out {len(late)} annotation(s) timed at or after the end of the "
-              f"{duration:g} second animation", file=sys.stderr)
+              f"{duration:g} second loop", file=sys.stderr)
     try:
         _write_outputs(annotated, output, args.gzip, args.html)
+    except OSError as e:
+        return _fail(str(e))
+    return 0
+
+
+def _combine(args: argparse.Namespace) -> int:
+    """Join the SVGs in args.combine into one that plays them in turn."""
+    files = [Path(f) for f in args.combine]
+    if args.command:
+        return _fail(f"unexpected argument {args.command}: list every SVG to combine after --combine")
+    if args.annotate:
+        return _fail("--combine and --annotate cannot be used together; "
+                     "combine first, then annotate the combined SVG")
+    unused = [flag for dest, flag in _NOT_WITH_ANNOTATE.items()
+              if dest != "no_loop" and getattr(args, dest) not in (None, False)]
+    if unused:
+        return _fail(f"{', '.join(unused)} cannot be used with --combine, which only joins SVGs")
+    if len(files) < 2:
+        return _fail("--combine needs at least two SVG files")
+    for f in files:
+        if not f.is_file():
+            return _fail(f"--combine needs existing .svg files, and {f} is not one")
+    output = _output_path(args.output, files[0].stem + "-combined.svg", args.gzip)
+    if clash := _html_clash(output, args.html):
+        return _fail(clash)
+    clips = []
+    for f in files:
+        try:
+            clips.append(read_clip(_read_svg(f)))
+        except (OSError, EOFError, UnicodeDecodeError, SvgError) as e:  # EOFError: a truncated .svgz
+            return _fail(f"{f}: {e}")
+    try:
+        _write_outputs(combine(clips, loop=not args.no_loop), output, args.gzip, args.html)
     except OSError as e:
         return _fail(str(e))
     return 0
@@ -238,6 +277,8 @@ def main(argv: list[str] | None = None) -> int:
         return _render(ren_parser.parse_args(argv[1:]))
 
     args = rec_parser.parse_args(argv)
+    if args.combine:
+        return _combine(args)
     if args.annotate:
         return _annotate(args)
     if _is_cast_file(args.command):

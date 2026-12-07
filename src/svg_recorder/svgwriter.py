@@ -7,17 +7,13 @@ from collections import Counter
 
 from .palette import ANSI_NAMES, Palette
 from .patches import Cell, Patch
+from .svgformat import fmt, timed_rule
 
 FONT_FAMILY = "DejaVu Sans Mono,Menlo,Consolas,monospace"
 FONT_SIZE = 14
 BASELINE = 13
 
 _DIM_NAMES = set(ANSI_NAMES[:8]) | {"brown"}
-
-
-def fmt(x: float) -> str:
-    s = f"{x:.3f}".rstrip("0").rstrip(".")
-    return s if s else "0"
 
 
 def _esc(s: str) -> str:
@@ -86,8 +82,9 @@ class SvgWriter:
         cw, ch = self.cw, self.ch
         width_px = p.width * cw
         out = []
-        if p.erase:
-            out.append(f'<rect x="{ox}" y="{oy}" width="{width_px}" height="{p.height * ch}" class="e"/>')
+        if p.erase:  # paint the patch's area with the terminal background first
+            out.append(f'<rect x="{ox}" y="{oy}" width="{width_px}" height="{p.height * ch}" '
+                       f'class="{self._bg.get(self.palette.bg)}"/>')
         # background runs
         for ri, row in enumerate(p.rows):
             styles = [self._colors(c) for c in row]
@@ -179,24 +176,12 @@ class SvgWriter:
         style = [
             f"text{{font-family:{FONT_FAMILY};font-size:{FONT_SIZE}px;fill:{self.palette.fg};white-space:pre}}",
             ".b{font-weight:bold}.i{font-style:italic}.u{text-decoration:underline}",
-            f".e{{fill:{self.palette.bg}}}",
             self._fg.css(), self._bg.css(),
         ]
-        if times:
-            if self.loop:
-                for key, name in times.items():
-                    pct = fmt(100.0 * key / duration)
-                    style.append(f".{name}{{animation:a{name[1:]} {fmt(duration)}s steps(1,end) infinite}}"
-                                 f"@keyframes a{name[1:]}{{0%{{visibility:hidden}}{pct}%{{visibility:visible}}}}")
-            else:
-                # steps(1,start), not steps(1,end): the frame shows from the first
-                # instant of its 1 ms reveal.  With steps(1,end) it only shows once
-                # the reveal is over, and Chrome computes the progress of some
-                # finished reveals as just under 1, leaving those frames hidden.
-                style.append("[class^=t]{visibility:hidden;animation:s 1ms steps(1,start) forwards}"
-                             "@keyframes s{to{visibility:visible}}")
-                for key, name in times.items():
-                    style.append(f".{name}{{animation-delay:{fmt(key)}s}}")
+        # Looping and play-once SVGs time frames the same way (see timing.py);
+        # a play-once one stops on its last keyframe instead of starting over.
+        for key, name in times.items():
+            style.append(timed_rule(name, [(key, True)], duration, self.loop))
 
         w_px, h_px = self.cols * cw, self.rows * ch
         parts = [

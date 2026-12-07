@@ -297,7 +297,7 @@ def _cast(tmp_path, name="typed.cast"):
 
 def _loop_seconds(svg_path):
     import re
-    return float(re.search(r"animation:a\d+ ([\d.]+)s", svg_path.read_text()).group(1))
+    return float(re.search(r"animation:t\d+ ([\d.]+)s", svg_path.read_text()).group(1))
 
 
 def test_cast_file_as_the_command_is_rendered_with_time_compress(tmp_path, monkeypatch):
@@ -440,3 +440,57 @@ def test_annotate_reports_a_malformed_pause(tmp_path, monkeypatch, capsys):
     assert cli.main(["-a", str(_notes(tmp_path, "0:01 ok\n0:02 [sleep soon]\n")), str(source)]) == 2
     err = capsys.readouterr().err
     assert "notes.txt" in err and "line 2" in err and "[sleep SECONDS]" in err
+
+
+def test_combine_joins_svgs_in_order(tmp_path, monkeypatch, capsys):
+    from svg_recorder.svgformat import svg_timing
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "get_recorder", lambda: pytest.fail("must not record"))
+    one = _svg_to_annotate(tmp_path, "one.svg")               # 6.05 s each
+    two = _svg_to_annotate(tmp_path, "two.svg", ["--no-loop"])
+    assert cli.main(["--combine", str(one), str(two)]) == 0
+    assert "wrote one-combined.svg" in capsys.readouterr().err
+    out = (tmp_path / "one-combined.svg").read_text()
+    assert svg_timing(out).duration == 12.1 and svg_timing(out).loop
+    assert one.read_text().count(">l</text>") == 1 and out.count(">l</text>") == 2
+
+
+def test_combine_honors_output_no_loop_gzip_and_html(tmp_path, monkeypatch):
+    from svg_recorder.svgformat import svg_timing
+    monkeypatch.chdir(tmp_path)
+    one = _svg_to_annotate(tmp_path, "one.svg", ["--gzip"])   # .svgz inputs are read too
+    assert one.name == "one.svg" and (tmp_path / "one.svgz").exists()
+    rc = cli.main(["--combine", "one.svgz", "one.svgz", "one.svgz", "--no-loop", "-o", "all.svg",
+                   "--gzip", "--html"])
+    assert rc == 0
+    out = gzip.decompress((tmp_path / "all.svgz").read_bytes()).decode()
+    assert svg_timing(out).duration == pytest.approx(18.15) and not svg_timing(out).loop
+    assert out in (tmp_path / "all.html").read_text()
+    # A combined SVG can be combined again.
+    assert cli.main(["--combine", "all.svgz", "one.svgz", "-o", "more.svg"]) == 0
+    assert svg_timing((tmp_path / "more.svg").read_text()).duration == pytest.approx(24.2)
+
+
+def test_combine_input_errors(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "get_recorder", lambda: pytest.fail("must not record"))
+    one = str(_svg_to_annotate(tmp_path, "one.svg"))
+
+    def fails(argv, *expect):
+        assert cli.main(argv) == 2
+        err = capsys.readouterr().err
+        for text in expect:
+            assert text in err, err
+
+    fails(["--combine", one], "at least two")
+    fails(["--combine", one, "absent.svg"], "absent.svg is not one")
+    fails([one, "--combine", one], "unexpected argument", "after --combine")
+    fails(["--combine", one, one, "-a", "notes.txt"], "cannot be used together")
+    for flag in (["-f"], ["--cursor"], ["--time-compress", "1"], ["-c", "ls"], ["--keep-recording"]):
+        fails(["--combine", one, one, *flag], flag[0])
+    (tmp_path / "old.svg").write_text(
+        '<svg width="8" height="17" viewBox="0 0 8 17"><style>.e{fill:#000}</style></svg>')
+    fails(["--combine", one, "old.svg"], "old.svg", "render it again")
+    (tmp_path / "bad.svgz").write_bytes(b"\x1f\x8bgarbage")
+    fails(["--combine", one, "bad.svgz"], "bad.svgz")
+    assert not (tmp_path / "one-combined.svg").exists()

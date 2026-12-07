@@ -57,6 +57,28 @@ When the annotation file is read:
 - blank lines are ignored;
 - a line whose first non-blank character is `#` is a comment and is ignored.
 
+## Combining SVGs
+
+    svg_recorder --combine intro.svg demo.svg outro.svg -o tutorial.svg
+
+joins two or more SVGs into one that plays them in the order given; without
+`-o` it is named after the first, as `intro-combined.svg`. The result loops
+unless `--no-loop` is given, whatever the inputs did, and `--gzip` and `--html`
+apply. Inputs may be `.svg` or `.svgz` files, including annotated and combined
+ones.
+
+Each clip plays for its full length, including the 2 second hold at its end,
+and looks as it did on its own. Clips recorded at different terminal sizes sit
+at the top left of a canvas as large as the largest one, with the rest filled
+in that clip's background color.
+
+To add titles or pauses between clips, annotate the combined SVG: a time in
+the annotation file is a time in the combined SVG, so the second clip above
+starts at the length of the first.
+
+SVGs written before `--combine` existed cannot be combined or annotated; render
+them again from their `.cast` files.
+
 Pre-commands run in a non-interactive shell, so put aliases in your shell rc file rather than in pre-commands.
 
 The SVG animates inside an `<img>` tag on GitHub and PyPI. On PyPI the README
@@ -82,6 +104,8 @@ options:
   -a, --annotate FILE   apply timed annotations to an existing SVG, given in place of the command; each
                         line of FILE is a time (M:S or M:S.F) followed by footer text, [sleep SECONDS] or
                         [modal(SECONDS): TEXT]
+  --combine SVG [SVG ...]
+                        join two or more SVGs into one that plays them in the order given
   -t, --time-delta SECONDS
                         seconds between frame captures (default 0.05)
   --time-compress X     shorten pauses spent waiting for a keystroke to at most X seconds; works with a
@@ -97,7 +121,9 @@ options:
                         playback controls
 ```
 
-Use 'svg_recorder render FILE.cast' to render a saved recording.
+Use 'svg_recorder FILE.cast' or 'svg_recorder render FILE.cast' to render a saved recording,
+'svg_recorder --annotate NOTES FILE.svg' to add timed notes, pauses and titles to an SVG, and
+'svg_recorder --combine A.svg B.svg ...' to join SVGs.
 
 ## HTML player
 

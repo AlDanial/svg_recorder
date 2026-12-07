@@ -34,7 +34,7 @@ def test_render_duration_covers_footer_bold_revert():
     import re
     events = [(0.0, "o", b"x"), (0.5, "i", b"q")]
     svg = render_events(HEADER, events, RenderOptions(footer=True, hold=2.0))
-    duration = float(re.search(r"animation:a\d+ ([\d.]+)s", svg).group(1))
+    duration = float(re.search(r"animation:t\d+ ([\d.]+)s", svg).group(1))
     pcts = [float(p) for p in re.findall(r"0%\{visibility:hidden\}([\d.]+)%", svg)]
     assert pcts, svg
     assert max(pcts) / 100.0 * duration >= 2.5
@@ -88,7 +88,7 @@ def test_render_time_compress_shortens_the_animation():
     events = [(0.0, "o", b"$ "), (2.0, "i", b"l"), (2.01, "o", b"l"), (5.0, "i", b"s"), (5.01, "o", b"s")]
 
     def duration(opts):
-        return float(re.search(r"animation:a\d+ ([\d.]+)s", render_events(HEADER, events, opts)).group(1))
+        return float(re.search(r"animation:t\d+ ([\d.]+)s", render_events(HEADER, events, opts)).group(1))
 
     assert duration(RenderOptions()) == 7.05             # last frame on the 5.05 tick, plus the 2 s hold
     assert duration(RenderOptions(time_compress=0.5)) == 3.05

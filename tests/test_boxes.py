@@ -2,8 +2,8 @@ import re
 
 import pytest
 
-from svg_recorder.boxes import (SLATE, band_style, cells, custom_colors, modal_markup, note_width,
-                                wrap_text)
+from svg_recorder.boxes import (SLATE, band_height, band_style, cells, custom_colors, modal_markup,
+                                note_width, wrap_note, wrap_text)
 
 
 def test_colors():
@@ -97,3 +97,15 @@ def test_modal_colors():
     custom = modal_markup(("Hi",), 800, 476, custom_colors('na"vy', "#fff"))
     assert "fill:na&quot;vy;stroke:#fff;stroke-opacity:0.5;stroke-width:2" in custom
     assert "font-weight:bold;fill:#fff" in custom
+
+
+# ----- notes --------------------------------------------------------------------
+
+def test_wrap_note_leaves_room_for_the_gaps_and_padding():
+    assert wrap_note("welcome to this recording", 160) == ["welcome to", "this", "recording"]
+    assert wrap_note("WELCOME to this recording", 160) == ["WELCOME", "to this", "recording"]
+    assert wrap_note("  ", 160) == []
+
+
+def test_band_height():
+    assert band_height(1) == 65 and band_height(3) == 107

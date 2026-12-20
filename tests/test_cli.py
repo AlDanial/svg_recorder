@@ -347,7 +347,7 @@ def _notes(tmp_path, text="0:01.1  Hello\n0:03.5  welcome to this recording\n"):
     return path
 
 
-def test_annotate_writes_a_new_svg_with_a_timed_footer(tmp_path, monkeypatch, capsys):
+def test_annotate_writes_a_new_svg_with_timed_notes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "get_recorder", lambda: pytest.fail("must not record"))
     source = _svg_to_annotate(tmp_path)
@@ -355,8 +355,8 @@ def test_annotate_writes_a_new_svg_with_a_timed_footer(tmp_path, monkeypatch, ca
     assert cli.main(["--annotate", str(_notes(tmp_path)), str(source)]) == 0
     out = (tmp_path / "demo-annotated.svg").read_text()
     assert source.read_text() == before                       # the input is left as it was
-    assert 'height="51"' in before and 'height="85"' in out   # 20 columns: the second note wraps
-    assert ">Hello</text>" in out and ">welcome to this</text>" in out and ">recording</text>" in out
+    assert 'height="51"' in before and 'height="158"' in out  # 20 columns: the second note wraps
+    assert ">Hello</text>" in out and ">welcome to</text>" in out and ">recording</text>" in out
     assert "wrote demo-annotated.svg" in capsys.readouterr().err
 
 
@@ -369,10 +369,10 @@ def test_annotate_honors_output_colors_gzip_and_html(tmp_path, monkeypatch):
     svg = gzip.decompress((tmp_path / "out.svgz").read_bytes()).decode()
     assert "fill:#123456" in svg and "fill:#abcdef" in svg
     assert ">Hello</text>" in (tmp_path / "out.html").read_text()
-    # A compressed SVG can be annotated in turn, giving it a second notes footer.
+    # A compressed SVG can be annotated in turn, giving it a second band of notes.
     assert cli.main(["-a", str(_notes(tmp_path, "0:02 again\n")), "out.svgz", "-o", "two.svg"]) == 0
     two = (tmp_path / "two.svg").read_text()
-    assert ">Hello</text>" in two and ">again</text>" in two and 'height="102"' in two
+    assert ">Hello</text>" in two and ">again</text>" in two and 'height="223"' in two
 
 
 def test_annotate_warns_about_notes_after_the_end(tmp_path, monkeypatch, capsys):
@@ -430,7 +430,7 @@ def test_annotate_with_sleeps_and_modals(tmp_path, monkeypatch, capsys):
     out = (tmp_path / "demo-annotated.svg").read_text()
     assert _loop_seconds(tmp_path / "demo-annotated.svg") == 9.55
     assert re.findall(r'font-weight:bold;fill:#f0f0f0">([^<]+)</text>', out) == ["The Title", "second line"]
-    assert ">Hello</text>" in out and 'height="68"' in out
+    assert ">Hello</text>" in out and 'height="116"' in out
     assert ">The Title</text>" in (tmp_path / "demo-annotated.html").read_text()
 
 

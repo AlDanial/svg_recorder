@@ -15,7 +15,15 @@ from wcwidth import wcswidth, wcwidth
 
 from .svgformat import fmt
 
+# A note's box sits in a band below the terminal, GAP px from each edge of it.
+GAP = 14
 NOTE_SIZE = 15             # the font size of a note, px
+NOTE_LINE = 21             # px from one line of a note to the next
+NOTE_PAD = (15, 8)         # px between the box's border and its text, across and down
+NOTE_RADIUS = 8
+NOTE_BORDER = 1.5
+# The player page's font.  It goes in a style attribute, so no quotes.
+NOTE_FONT = "system-ui,-apple-system,Segoe UI,Roboto,sans-serif"
 
 BACKDROP = "fill:#000;fill-opacity:0.45"
 
@@ -90,6 +98,34 @@ def wrap_text(text: str, limit: float, width: Callable[[str], float]) -> list[st
                 line = ""
             line += char
     return lines + [line] if line else lines
+
+
+def wrap_note(text: str, width: float) -> list[str]:
+    """The lines of a note in the box of an SVG `width` px wide; none for a blank note."""
+    return wrap_text(text, width - 2 * (GAP + NOTE_PAD[0]), note_width)
+
+
+def band_height(rows: int) -> int:
+    """The height of a band whose box holds `rows` lines."""
+    return 2 * GAP + rows * NOTE_LINE + 2 * NOTE_PAD[1]
+
+
+def band_markup(top: float, width: float, rows: int, background: str | None) -> str:
+    """The band at `top`, for a box of `rows` lines, on a terminal of `background` color."""
+    return (f'<rect x="0" y="{fmt(top)}" width="{fmt(width)}" height="{band_height(rows)}" '
+            f'style="{band_style(background)}"/>')
+
+
+def note_markup(lines: list[str], rows: int, top: float, width: float, colors: BoxColors) -> str:
+    """The box of a band at `top` with the note `lines` centered in it."""
+    box_h = band_height(rows) - 2 * GAP
+    first = top + GAP + (box_h - len(lines) * NOTE_LINE) / 2
+    fg = escape(colors.fg, quote=True)
+    return _box(GAP, top + GAP, max(1, width - 2 * GAP), box_h, NOTE_RADIUS, NOTE_BORDER, colors) + "".join(
+        f'<text x="{fmt(width / 2)}" y="{fmt(first + (i + 0.5) * NOTE_LINE)}" text-anchor="middle" '
+        f'dominant-baseline="central" style="font-family:{NOTE_FONT};font-size:{NOTE_SIZE}px;fill:{fg}">'
+        f'{escape(line, quote=False)}</text>'
+        for i, line in enumerate(lines))
 
 
 def band_style(background: str | None) -> str:

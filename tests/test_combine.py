@@ -129,6 +129,15 @@ def test_a_combined_svg_can_be_annotated_and_combined_again():
     assert len(turns(again)) == 2
 
 
+def test_an_annotated_clip_keeps_its_box_when_combined():
+    noted = annotate_svg(clip_a(), [Note(1.0, "hello")])                     # 160 x 116 px, 4 s
+    out = combine([read_clip(noted), read_clip(clip_a())])
+    assert 'height="116"' in out[:out.index(">")]
+    [box] = re.findall(r'<rect [^>]*rx="8"[^>]*/>', noted)
+    assert re.findall(r'<rect [^>]*rx="8"[^>]*/>', out) == [box]
+    assert shown(out)[group_of(out, "hello")] == [(0.0, False), (1.0, True), (4.0, False)]
+
+
 def test_svgs_it_cannot_read_are_refused():
     with pytest.raises(SvgError, match="render it again"):
         read_clip(clip_a().replace(".t1{animation:t1 4s", ".t1{animation:a1 4s"))

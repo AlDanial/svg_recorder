@@ -1,10 +1,12 @@
 import re
+from dataclasses import replace
 
 import pytest
 
 from svg_recorder.annotations import (AnnotationError, Note, Pause, SvgError, annotate_svg,
                                       load_annotations, parse_annotations, parse_time)
 from svg_recorder.asciicast import Header
+from svg_recorder.boxes import band_height
 from svg_recorder.palette import KITTY_DEFAULT
 from svg_recorder.render import RenderOptions, render_events
 from svg_recorder.svgwriter import check_self_contained
@@ -66,29 +68,68 @@ def test_load_annotations(tmp_path):
     assert load_annotations(p) == [(2.0, "héllo")]
 
 
-def test_footer_row_is_added_below_the_svg():
+def box_of(out, text):
+    """(y, height) of the box around the note that draws `text`, and the y of the text."""
+    group = re.findall(r'<rect x="14"[^>]*rx="8"[^>]*/>(?:<text[^>]*>[^<]*</text>)+', out)
+    [group] = [g for g in group if f">{text}</text>" in g]
+    y, height = re.search(r' y="([\d.]+)" width="[\d.]+" height="([\d.]+)"', group).groups()
+    return float(y), float(height), float(re.search(r'<text [^>]*y="([\d.]+)"', group).group(1))
+
+
+def test_a_note_sits_in_a_box_midway_down_a_band_below_the_svg():
     out = annotate_svg(svg(), [Note(1.1, "Hello")])
-    assert 'width="160" height="68" viewBox="0 0 160 68"' in out      # 51 + one 17 px row
-    assert '<rect x="0" y="51" width="160" height="17" style="fill:#303030"/>' in out
-    assert '<text x="0" y="64" textLength="40" style="fill:#f0f0f0">Hello</text>' in out
+    assert 'width="160" height="116" viewBox="0 0 160 116"' in out           # 51 + 65
+    assert '<rect x="0" y="51" width="160" height="65" style="fill:#fff;fill-opacity:0.1"/>' in out
+    assert ('<rect x="14" y="65" width="132" height="37" rx="8" '
+            'style="fill:#1d2b3e;stroke:#5b8fc9;stroke-width:1.5"/>') in out  # 14 px above, 14 below
+    assert ('<text x="80" y="83.5" text-anchor="middle" dominant-baseline="central" '
+            'style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;'
+            'font-size:15px;fill:#e8f0fa">Hello</text>') in out
     assert out.endswith("</svg>") and out.count("<svg") == 1 and out.count("</style>") == 1
     assert check_self_contained(out) == []
 
 
-def test_notes_appear_at_their_times_in_a_looping_svg():
+def test_the_band_follows_the_terminal_background():
+    light = replace(KITTY_DEFAULT, fg="#111111", bg="#f6f8fa")
+    src = render_events(Header(20, 3, 0, light), EVENTS, RenderOptions())
+    assert 'height="65" style="fill:#000;fill-opacity:0.12"/>' in annotate_svg(src, [Note(1.0, "x")])
+
+
+def test_a_note_shows_only_until_the_next_one():
     src = svg()
     assert length(src) == (10.0, True)
     out = annotate_svg(src, [Note(1.1, "Hello"), Note(5.5, "welcome")])
     hello, welcome = group_of(out, "Hello"), group_of(out, "welcome")
     assert (hello, welcome) == ("t2", "t3")                    # numbered after the frame's t1
-    assert ".t2{animation:t2 10s steps(1,end) infinite}@keyframes t2{0%{visibility:hidden}11%{visibility:visible}}" in out
+    assert (".t2{animation:t2 10s steps(1,end) infinite}@keyframes t2{0%{visibility:hidden}"
+            "11%{visibility:visible}55%{visibility:hidden}100%{visibility:hidden}}") in out
+    assert shown(out, hello) == [(0.0, False), (1.1, True), (5.5, False)]
     assert shown(out, welcome) == [(0.0, False), (5.5, True)]
-    # Each note repaints the footer, so the later one covers the earlier one.
-    first, second = out.index(f'<g class="{hello}">'), out.index(f'<g class="{welcome}">')
-    assert first < second
-    assert out[first:second].count("<rect") == 1 and ">Hello</text>" in out[first:second]
-    # Before the first note the footer is the bare background.
-    assert out.index('y="51" width="160" height="17"') < first
+
+
+def test_a_blank_note_hides_the_box():
+    out = annotate_svg(svg(), [Note(1.0, "Hello"), Note(2.0, "")])
+    assert shown(out, group_of(out, "Hello")) == [(0.0, False), (1.0, True), (2.0, False)]
+    assert out.count('rx="8"') == 1
+
+
+def test_only_blank_notes_add_no_band():
+    src = svg()
+    assert annotate_svg(src, [Note(1.0, "")]) == src
+
+
+def test_of_two_notes_at_one_time_the_later_wins():
+    out = annotate_svg(svg(), [Note(1.0, "first"), Note(1.0, "second")])
+    assert ">first</text>" not in out
+    assert shown(out, group_of(out, "second")) == [(0.0, False), (1.0, True)]
+
+
+def test_a_pause_where_one_note_replaces_another_keeps_one_showing():
+    once = annotate_svg(svg(), [Note(1.0, "one"), Note(5.5, "two")])
+    for at in (5.4, 5.5):
+        twice = annotate_svg(once, [Pause(at, 1.0)])
+        one, two = shown(twice, group_of(twice, "one")), shown(twice, group_of(twice, "two"))
+        assert one[-1][1] is False and two[-1] == (one[-1][0], True), at
 
 
 def test_notes_in_a_play_once_svg_and_past_its_end():
@@ -96,8 +137,8 @@ def test_notes_in_a_play_once_svg_and_past_its_end():
     assert length(src) == (10.0, False)
     out = annotate_svg(src, [Note(1.5, "Hello"), Note(25.0, "after the end")])
     assert length(out) == (27.0, False)                        # grows to show it, then holds 2 s
-    assert shown(out, group_of(out, "Hello")) == [(0.0, False), (1.5, True)]
-    assert shown(out, group_of(out, "after the end")) == [(0.0, False), (25.0, True)]
+    assert shown(out, group_of(out, "Hello")) == [(0.0, False), (1.5, True), (25.0, False)]
+    assert shown(out, group_of(out, "after the")) == [(0.0, False), (25.0, True)]    # wraps: "after the" "end"
     assert shown(out, "t1") == [(0.0, False), (8.0, True)]     # the frame keeps its time
     assert "forwards" in out and "infinite" not in out
 
@@ -107,46 +148,57 @@ def test_a_note_at_time_zero_is_visible_from_the_start():
     assert ">intro</text>" in out and '<g class="t2"' not in out
 
 
-def test_a_note_without_text_blanks_the_footer():
-    out = annotate_svg(svg(), [Note(1.0, "Hello"), Note(2.0, "")])
-    assert re.search(r'<g class="t\d+"><rect [^>]*/></g></svg>$', out)
-
-
 def test_notes_past_the_end_of_the_loop_are_left_out():
     out = annotate_svg(svg(), [Note(1.0, "seen"), Note(10.0, "never"), Note(12.0, "nor this")])
     assert "seen" in out and "never" not in out and "nor this" not in out
 
 
-def test_long_notes_wrap_onto_more_footer_rows():
+def test_the_box_keeps_the_height_of_the_longest_note():
     out = annotate_svg(svg(), [Note(1.0, "short"), Note(2.0, "this note is much wider than twenty columns")])
-    assert 'height="102"' in out                                       # 51 + three rows
-    assert 'y="51" width="160" height="51"' in out
-    lines = re.findall(r'<text x="0" y="(\d+)" textLength="(\d+)" style[^>]*>([^<]*)</text>', out)
-    assert lines == [("64", "40", "short"), ("64", "136", "this note is much"),
-                     ("81", "136", "wider than twenty"), ("98", "56", "columns")]
+    lines = re.findall(r'<text x="80" y="[\d.]+" text-anchor[^>]*>([^<]*)</text>', out)
+    assert lines == ["short", "this note", "is much", "wider than", "twenty", "columns"]
+    assert f'height="{51 + band_height(5)}"' in out            # five lines in the longest
+    y, height, text_y = box_of(out, "short")
+    assert box_of(out, "columns")[:2] == (y, height) == (65, band_height(5) - 28)
+    assert text_y == y + height / 2                            # a shorter note is centered
+
+
+def test_a_very_narrow_svg_still_gets_a_valid_box():
+    narrow = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="17" viewBox="0 0 20 17"></svg>'
+    out = annotate_svg(narrow, [Note(1.0, "hi")])
+    assert ">h</text>" in out and ">i</text>" in out
+    assert not re.search(r'="-', out)
+
+
+def test_colors_given_replace_the_slate():
+    out = annotate_svg(svg(), [Note(1.0, "Hello"), Pause(2.0, 1.0, ("Title",))], colors=("navy", "#fff"))
+    assert 'rx="8" style="fill:navy;stroke:#fff;stroke-opacity:0.5;stroke-width:1.5"/>' in out
+    assert 'font-size:15px;fill:#fff">Hello</text>' in out
+    assert out.count("fill:navy;stroke:#fff") == 2             # the modal too
+    assert "#1d2b3e" not in out and "#e8f0fa" not in out
 
 
 def test_text_and_colors_are_escaped():
     out = annotate_svg(svg(), [Note(1.0, "a <b> & `c`")], colors=('red"x', "#fff"))
     assert ">a &lt;b&gt; &amp; `c`</text>" in out
-    assert 'style="fill:red&quot;x"' in out
+    assert 'style="fill:red&quot;x;stroke:#fff;' in out
 
 
-def test_annotating_twice_stacks_a_second_footer():
+def test_annotating_twice_stacks_a_second_band():
     once = annotate_svg(svg(footer=True), [Note(1.0, "first")])            # key footer already there: 68 px
-    assert 'height="85"' in once
+    assert 'height="133"' in once
     twice = annotate_svg(once, [Note(2.0, "second"), Note(3.0, "third")])
-    assert 'height="102" viewBox="0 0 160 102"' in twice
+    assert 'height="198" viewBox="0 0 160 198"' in twice
     first, second, third = (group_of(twice, text) for text in ("first", "second", "third"))
     assert len({first, second, third}) == 3
-    assert f'<g class="{first}"><rect x="0" y="68"' in twice and f'<g class="{second}"><rect x="0" y="85"' in twice
+    assert f'<g class="{first}"><rect x="14" y="82"' in twice and f'<g class="{second}"><rect x="14" y="147"' in twice
     assert twice.count("</style>") == 1
 
 
 def test_an_svg_without_a_style_element_gets_one():
     plain = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="17" viewBox="0 0 80 17"><rect/></svg>'
     out = annotate_svg(plain, [Note(1.0, "x")])
-    assert out.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="34" viewBox="0 0 80 34"><style>.t1{')
+    assert out.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="82" viewBox="0 0 80 82"><style>.t1{')
 
 
 def test_text_that_is_not_a_sized_svg_is_rejected():
@@ -202,7 +254,7 @@ def test_a_sleep_moves_later_frames_and_stretches_the_loop():
     out = annotate_svg(src, [Pause(5.0, 2.0)])
     assert shown(out, "t1") == [(0.0, False), (10.0, True)]
     assert length(out) == (12.0, True)
-    assert 'height="51"' in out and out.count("<g") == src.count("<g")   # no notes: no footer, nothing drawn
+    assert 'height="51"' in out and out.count("<g") == src.count("<g")   # no notes: no band, nothing drawn
 
 
 def test_a_frame_at_the_sleep_time_is_the_one_held():
@@ -228,8 +280,8 @@ def test_sleeps_only_rewrite_the_style_sheet():
 def test_notes_after_a_pause_move_later_and_same_time_entries_keep_file_order():
     entries = parse_annotations("0:05 before\n0:05 [sleep 2]\n0:05 after\n0:06 later\n")
     out = annotate_svg(svg(), entries)
-    assert shown(out, group_of(out, "before")) == [(0.0, False), (5.0, True)]
-    assert shown(out, group_of(out, "after")) == [(0.0, False), (7.0, True)]
+    assert shown(out, group_of(out, "before")) == [(0.0, False), (5.0, True), (7.0, False)]
+    assert shown(out, group_of(out, "after")) == [(0.0, False), (7.0, True), (8.0, False)]
     assert shown(out, group_of(out, "later")) == [(0.0, False), (8.0, True)]
 
 
@@ -241,7 +293,7 @@ def test_a_modal_shows_for_its_pause_in_a_looping_svg():
     assert shown(out, "t1") == [(0.0, False), (10.0, True)]
     group = re.search(rf'<g class="{modal}">(.*?)</g>', out).group(1)
     assert group.startswith('<rect width="160" height="51" style="fill:#000;fill-opacity:0.45"/>')
-    assert 'rx="' in group and "stroke:#f0f0f0" in group and "fill:#303030" in group
+    assert 'rx="' in group and "stroke:#5b8fc9" in group and "fill:#1d2b3e" in group
     assert ">The Title</text>" in group and 'text-anchor="middle"' in group
     assert 'height="51"' in out                               # drawn over the SVG, not below it
     assert check_self_contained(out) == []

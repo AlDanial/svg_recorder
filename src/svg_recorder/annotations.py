@@ -1,7 +1,7 @@
 """Timed annotations: parse an --annotate file and apply it to an SVG.
 
 An annotation file holds three kinds of entry, each at a time offset:
-footer notes, pauses ([sleep S]) and pauses that show a modal title
+notes shown below the recording, pauses ([sleep S]) and pauses that show a modal title
 ([modal(S): text]).  Pauses hold the recording still, so every frame and
 note after one is moved later by its length.
 """
@@ -9,21 +9,14 @@ note after one is moved later by its length.
 from __future__ import annotations
 
 import re
-import textwrap
-from html import escape
 from pathlib import Path
 from typing import NamedTuple, Union
 
-from wcwidth import wcswidth
-
-from .svgwriter import BASELINE
+from .boxes import SLATE, band_height, band_markup, custom_colors, modal_markup, note_markup, wrap_note
 from .svgformat import HOLD, Change, SvgError, Timing, fmt, split_timing, svg_element, timing_css
 
-CELL = (8, 17)  # the cell size svg_recorder draws with
-
-
 class Note(NamedTuple):
-    """Footer text shown from time t until the next note."""
+    """Text shown below the SVG from time t until the next note."""
     t: float
     text: str
 
@@ -89,8 +82,8 @@ def parse_annotations(text: str) -> list[Entry]:
     """The entries of an annotation file, in time order.
 
     Each line is a time offset followed by one of:
-      text                   shown in the footer from then until the next note;
-                             no text at all blanks the footer
+      text                   shown below the recording from then until the next
+                             note; no text at all shows none
       [sleep S]              hold the recording still for S seconds
       [modal(S): text]       hold it still for S seconds with `text` in a modal;
                              a literal \\n in the text starts a new line
@@ -117,57 +110,18 @@ def load_annotations(path: str | Path) -> list[Entry]:
 
 
 _STYLE = re.compile(r"<style>(.*?)</style>", re.S)
-
-BACKDROP = "fill:#000;fill-opacity:0.45"
-
-
-def _text_width(line: str) -> int:
-    """Terminal cells the line takes up (wide characters count twice)."""
-    width = wcswidth(line)
-    return width if width >= 0 else len(line)
+_BACKGROUND = re.compile(r'<rect width="100%" height="100%" fill="([^"]*)"')
+# The band of notes that band_markup draws, and its top.
+_BAND = re.compile(r'<rect x="0" y="([\d.]+)" width="[\d.]+" height="\d+" style="fill:#(?:000|fff);fill-opacity:[\d.]+"/>')
 
 
-def modal_markup(lines: tuple[str, ...], width: float, height: float,
-                 colors: tuple[str, str]) -> str:
-    """A rounded box in the middle of a width x height area, with the area dimmed behind it.
-
-    The box takes about a fifth of each dimension and grows to fit its text,
-    which is set large and wraps to stay within the area; the text shrinks if
-    it would otherwise not fit.
-    """
-    bg, fg = (escape(c, quote=True) for c in colors)
-    size = max(12, min(48, round(height * 0.06)))
-    while True:
-        advance, line_h = 0.6 * size, round(1.3 * size)
-        pad_x, pad_y = size, round(0.75 * size)
-        cols = max(1, int((0.9 * width - 2 * pad_x) / advance))
-        wrapped = [piece for line in lines for piece in (textwrap.wrap(line, cols) or [""])]
-        text_w = max(_text_width(line) for line in wrapped) * advance
-        box_w = min(max(0.2 * width, text_w + 2 * pad_x), 0.95 * width)
-        box_h = max(0.2 * height, len(wrapped) * line_h + 2 * pad_y)
-        if box_h <= 0.9 * height or size <= 10:
-            break
-        size -= 2
-    x, y = (width - box_w) / 2, (height - box_h) / 2
-    top = y + (box_h - len(wrapped) * line_h) / 2
-    out = [f'<rect width="{fmt(width)}" height="{fmt(height)}" style="{BACKDROP}"/>',
-           f'<rect x="{fmt(x)}" y="{fmt(y)}" width="{fmt(box_w)}" height="{fmt(box_h)}" '
-           f'rx="{round(size / 2)}" style="fill:{bg};stroke:{fg};stroke-width:2"/>']
-    for i, line in enumerate(wrapped):
-        if line:
-            out.append(f'<text x="{fmt(width / 2)}" y="{fmt(top + (i + 0.5) * line_h)}" '
-                       f'text-anchor="middle" dominant-baseline="central" '
-                       f'style="font-size:{size}px;font-weight:bold;fill:{fg}">'
-                       f'{escape(line, quote=False)}</text>')
-    return "".join(out)
-
-
-def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#303030", "#f0f0f0"),
-                 cell: tuple[int, int] = CELL) -> str:
+def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] | None = None) -> str:
     """A copy of `svg` with the annotation entries applied.
 
-    Notes go in a footer below the SVG, as many rows tall as the longest note
-    needs once wrapped to its width; with no notes no footer is added.  Each
+    Notes go in a box in a band below the SVG, the box as tall as the longest
+    note needs once wrapped to its width; with no note to show no band is
+    added.  `colors`, a background and text color, replace the default box
+    colors of notes and modals.  Each
     pause holds the recording still: frames and entries after it, in time or
     in file order at the same time, move later by its length, and the SVG
     grows to match.  A modal is drawn over the SVG for its pause.  Entry times
@@ -219,27 +173,32 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
         timing.classes[name] = changes
         return f'<g class="{name}">{body}</g>'
 
-    cw, ch = cell
-    notes = [(t, e) for t, e in timed if isinstance(e, Note)]
-    foot_h = 0
-    if notes:
-        cols = max(1, int(width) // cw)
-        wrapped = [(max(t, 0.0), textwrap.wrap(note.text, cols)) for t, note in notes]
-        foot_h = max(len(lines) for _, lines in wrapped + [(0, [""])]) * ch
-        bg, fg = (escape(c, quote=True) for c in colors)
-        back = f'<rect x="0" y="{fmt(height)}" width="{fmt(width)}" height="{foot_h}" style="fill:{bg}"/>'
-        parts.append(back)
-        for t, lines in wrapped:
-            body = back + "".join(
-                f'<text x="0" y="{fmt(height + i * ch + BASELINE)}" textLength="{len(line) * cw}" '
-                f'style="fill:{fg}">{escape(line, quote=False)}</text>'
-                for i, line in enumerate(lines))
-            parts.append(timed_group([(t, True)], body))
+    box = SLATE if colors is None else custom_colors(*colors)
+    # Each note shows until the next one, blank or not, takes its place; one
+    # replaced at the moment it appears is never seen.
+    notes = [(max(t, 0.0), e.text) for t, e in timed if isinstance(e, Note)]
+    untils: list[float | None] = [t for t, _ in notes[1:]] + [None]
+    shown: list[tuple[float, float | None, list[str]]] = []
+    for (t, text), until in zip(notes, untils):
+        lines = wrap_note(text, width)
+        if lines and until != t:
+            shown.append((t, until, lines))
+    rows = max([len(lines) for _, _, lines in shown] + [0])
+    if rows:
+        background = _BACKGROUND.search(inner)
+        parts.append(band_markup(height, width, rows, background.group(1) if background else None))
+        for t, until, lines in shown:
+            changes: list[Change] = [(t, True)] if until is None else [(t, True), (until, False)]
+            parts.append(timed_group(changes, note_markup(lines, rows, height, width, box)))
+
+    # A modal covers the terminal, not the bands of notes that earlier passes added.
+    bands = [float(y) for y in _BAND.findall(inner)]
+    terminal_h = min(bands, default=height)
 
     for t, pause in timed:
         if isinstance(pause, Pause) and pause.lines:
             parts.append(timed_group([(t, True), (t + pause.seconds, False)],
-                                     modal_markup(pause.lines, width, height, colors)))
+                                     modal_markup(pause.lines, width, terminal_h, box)))
 
     # The new length: a loop grows by its pauses; a play-once SVG, or one that
     # never changed, also grows to show its last entry before a final hold.
@@ -251,8 +210,8 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
     timing.duration = new_duration
     css = static_css + timing_css(timing) if timing.classes else static_css
 
-    if foot_h:
-        new_height = fmt(height + foot_h)
+    if rows:
+        new_height = fmt(height + band_height(rows))
         tag = re.sub(r'(\sheight=")[\d.]+(")', rf"\g<1>{new_height}\g<2>", tag, count=1)
         tag = re.sub(r'(\sviewBox=")[^"]*(")', rf"\g<1>0 0 {fmt(width)} {new_height}\g<2>", tag, count=1)
     if style:

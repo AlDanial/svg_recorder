@@ -17,7 +17,7 @@ the SVG.
 
     svg_recorder --annotate notes.txt demo.svg      # writes demo-annotated.svg
 
-adds timed annotations to an existing SVG: notes in a footer below it, pauses,
+adds timed annotations to an existing SVG: notes in a box below it, pauses,
 and titles shown in a box over it. Each line of the annotation file is a time
 offset, written `M:S` or `M:S.F`, followed by the text to show from that time
 until the next note:
@@ -26,11 +26,21 @@ until the next note:
     0:05.5  welcome to this recording
     0:09
 
-The footer is blank until 0:01.1, shows "Hello" until 0:05.5, then "welcome to
-this recording" until 0:09, where a time with no text blanks it again. Notes
-wider than the SVG wrap onto extra footer rows. `--footer-colors`, `-o`,
-`--gzip` and `--html` apply; an SVG that already has a footer gets the notes as
-a second one beneath it.
+No note shows until 0:01.1; then "Hello" shows until 0:05.5, and "welcome to
+this recording" until 0:09, where a time with no text clears it again.
+
+Notes appear in a rounded, bordered box, in a sans-serif font, inside a tinted
+band added below the recording. The band leaves the same margin above the box
+as below it, so on an `--html` page the note sits midway between the terminal
+and the playback controls. Notes wider than the box wrap onto more lines; the
+box is as tall as the longest note needs and keeps that height throughout, and
+it is hidden while there is no note to show. `-o`, `--gzip` and `--html`
+apply. Annotating an SVG that already has notes adds a second band beneath the
+first.
+
+Notes and modals have slate blue boxes with pale text by default.
+`--footer-colors BG FG` gives them background BG and text FG instead, with a
+border of FG at half strength.
 
 A line can instead hold the recording still:
 
@@ -42,8 +52,7 @@ appears. `[modal(2.5): The Title]` holds the frame shown at 1:17 for 2.5
 seconds while "The Title" appears in large type in a rounded box over the
 dimmed recording. The box takes about a fifth of the SVG's width and height,
 growing to fit longer text; `\n` in the text starts a new line, as in
-`[modal(3): this is line 1\nthis is line 2]`. The box uses the
-`--footer-colors`.
+`[modal(3): this is line 1\nthis is line 2]`.
 
 All times in the annotation file are times in the SVG being annotated, as you
 see them when you play it: a pause moves everything after it later, so a note
@@ -102,7 +111,7 @@ options:
                         file of shell commands to run before recording starts
   --keep-recording      keep the intermediate .cast file next to the SVG
   -a, --annotate FILE   apply timed annotations to an existing SVG, given in place of the command; each
-                        line of FILE is a time (M:S or M:S.F) followed by footer text, [sleep SECONDS] or
+                        line of FILE is a time (M:S or M:S.F) followed by note text, [sleep SECONDS] or
                         [modal(SECONDS): TEXT]
   --combine SVG [SVG ...]
                         join two or more SVGs into one that plays them in the order given
@@ -112,7 +121,8 @@ options:
                         command to record or an existing .cast file
   -f, --footer          show the last keystrokes in a footer row
   --footer-colors BG FG
-                        footer background and text colors, also used by --annotate notes and modals
+                        background and text colors of the --footer row and, if given, of --annotate notes
+                        and modals in place of their own
   -o, --output FILE     SVG output file
   --cursor              render the cursor
   --no-loop             play once instead of looping

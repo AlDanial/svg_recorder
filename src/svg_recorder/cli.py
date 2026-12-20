@@ -51,8 +51,9 @@ def _add_render_options(p: argparse.ArgumentParser) -> None:
                    help="shorten pauses spent waiting for a keystroke to at most X seconds; "
                         "works with a command to record or an existing .cast file")
     p.add_argument("-f", "--footer", action="store_true", help="show the last keystrokes in a footer row")
-    p.add_argument("--footer-colors", nargs=2, metavar=("BG", "FG"), default=["#303030", "#f0f0f0"],
-                   help="footer background and text colors, also used by --annotate notes and modals")
+    p.add_argument("--footer-colors", nargs=2, metavar=("BG", "FG"),
+                   help="background and text colors of the --footer row and, if given, "
+                        "of --annotate notes and modals in place of their own")
     p.add_argument("-o", "--output", metavar="FILE", help="SVG output file")
     p.add_argument("--cursor", action="store_true", help="render the cursor")
     p.add_argument("--no-loop", action="store_true", help="play once instead of looping")
@@ -80,7 +81,7 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
                      help="keep the intermediate .cast file next to the SVG")
     rec.add_argument("-a", "--annotate", metavar="FILE",
                      help="apply timed annotations to an existing SVG, given in place of the command; "
-                          "each line of FILE is a time (M:S or M:S.F) followed by footer text, "
+                          "each line of FILE is a time (M:S or M:S.F) followed by note text, "
                           "[sleep SECONDS] or [modal(SECONDS): TEXT]")
     rec.add_argument("--combine", nargs="+", metavar="SVG",
                      help="join two or more SVGs into one that plays them in the order given")
@@ -116,7 +117,8 @@ def options_from_args(args: argparse.Namespace) -> RenderOptions:
         loop=not args.no_loop,
         cursor=args.cursor,
         footer=args.footer,
-        footer_colors=(args.footer_colors[0], args.footer_colors[1]),
+        footer_colors=(tuple(args.footer_colors) if args.footer_colors
+                       else RenderOptions.footer_colors),
         time_compress=args.time_compress,
     )
 
@@ -219,7 +221,8 @@ def _annotate(args: argparse.Namespace) -> int:
     try:
         svg = _read_svg(source)
         timing = svg_timing(svg)
-        annotated = annotate_svg(svg, entries, (args.footer_colors[0], args.footer_colors[1]))
+        colors = (args.footer_colors[0], args.footer_colors[1]) if args.footer_colors else None
+        annotated = annotate_svg(svg, entries, colors)
     except (OSError, EOFError, UnicodeDecodeError) as e:  # EOFError: a truncated .svgz
         return _fail(f"{source}: {e}")
     except SvgError as e:

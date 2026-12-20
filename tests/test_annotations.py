@@ -124,6 +124,25 @@ def test_of_two_notes_at_one_time_the_later_wins():
     assert shown(out, group_of(out, "second")) == [(0.0, False), (1.0, True)]
 
 
+def test_a_note_never_shown_adds_no_band():
+    src = svg()
+    assert annotate_svg(src, [Note(1.0, "replaced at once"), Note(1.0, "")]) == src
+
+
+def test_a_note_never_shown_does_not_size_the_box():
+    out = annotate_svg(svg(), [Note(1.0, "a long note that would take several lines"), Note(1.0, "x")])
+    assert 'height="116"' in out and ">a long" not in out
+
+
+def test_a_modal_in_a_later_pass_covers_only_the_terminal():
+    once = annotate_svg(svg(), [Note(1.0, "note")])                       # band from 51 to 116 px
+    twice = annotate_svg(once, [Pause(2.0, 1.0, ("Title",))])
+    assert '<rect width="160" height="51" style="fill:#000;fill-opacity:0.45"/>' in twice
+    [(y, h)] = [(float(y), float(h)) for y, h in
+                re.findall(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="(?!8")', twice)]
+    assert y + h / 2 == pytest.approx(25.5)                               # centered on the terminal
+
+
 def test_a_pause_where_one_note_replaces_another_keeps_one_showing():
     once = annotate_svg(svg(), [Note(1.0, "one"), Note(5.5, "two")])
     for at in (5.4, 5.5):

@@ -132,11 +132,15 @@ def band_style(background: str | None) -> str:
     """The fill that sets the band around a note's box off from the terminal.
 
     It tints the terminal background the way the player page does: darker, or
-    lighter if the background is too near black for darker to show.  Anything
-    but a '#rrggbb' background is taken to be dark.
+    lighter if the background is too near black for darker to show.  A
+    background not written in hex (#rgb, #rgba, #rrggbb or #rrggbbaa) is
+    taken to be dark.
     """
-    if background and re.fullmatch(r"#[0-9a-fA-F]{6}", background):
-        r, g, b = (int(background[i:i + 2], 16) for i in (1, 3, 5))
+    digits = background[1:] if background and re.fullmatch(r"#[0-9a-fA-F]{3,8}", background) else ""
+    if len(digits) in (3, 4):
+        digits = "".join(d * 2 for d in digits[:3])
+    if len(digits) in (6, 8):
+        r, g, b = (int(digits[i:i + 2], 16) for i in (0, 2, 4))
         luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
         if luma > 140:
             return "fill:#000;fill-opacity:0.12"

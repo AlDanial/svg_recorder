@@ -111,6 +111,8 @@ def load_annotations(path: str | Path) -> list[Entry]:
 
 _STYLE = re.compile(r"<style>(.*?)</style>", re.S)
 _BACKGROUND = re.compile(r'<rect width="100%" height="100%" fill="([^"]*)"')
+# The band of notes that band_markup draws, and its top.
+_BAND = re.compile(r'<rect x="0" y="([\d.]+)" width="[\d.]+" height="\d+" style="fill:#(?:000|fff);fill-opacity:[\d.]+"/>')
 
 
 def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] | None = None) -> str:
@@ -172,23 +174,31 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] | None 
         return f'<g class="{name}">{body}</g>'
 
     box = SLATE if colors is None else custom_colors(*colors)
-    notes = [(max(t, 0.0), e) for t, e in timed if isinstance(e, Note)]
-    wrapped = [(t, wrap_note(note.text, width)) for t, note in notes]
-    rows = max([len(lines) for _, lines in wrapped] + [0])
+    # Each note shows until the next one, blank or not, takes its place; one
+    # replaced at the moment it appears is never seen.
+    notes = [(max(t, 0.0), e.text) for t, e in timed if isinstance(e, Note)]
+    untils: list[float | None] = [t for t, _ in notes[1:]] + [None]
+    shown: list[tuple[float, float | None, list[str]]] = []
+    for (t, text), until in zip(notes, untils):
+        lines = wrap_note(text, width)
+        if lines and until != t:
+            shown.append((t, until, lines))
+    rows = max([len(lines) for _, _, lines in shown] + [0])
     if rows:
         background = _BACKGROUND.search(inner)
         parts.append(band_markup(height, width, rows, background.group(1) if background else None))
-        # Each note shows until the next one, blank or not, takes its place.
-        untils: list[float | None] = [t for t, _ in wrapped[1:]] + [None]
-        for (t, lines), until in zip(wrapped, untils):
-            if lines and until != t:
-                changes: list[Change] = [(t, True)] if until is None else [(t, True), (until, False)]
-                parts.append(timed_group(changes, note_markup(lines, rows, height, width, box)))
+        for t, until, lines in shown:
+            changes: list[Change] = [(t, True)] if until is None else [(t, True), (until, False)]
+            parts.append(timed_group(changes, note_markup(lines, rows, height, width, box)))
+
+    # A modal covers the terminal, not the bands of notes that earlier passes added.
+    bands = [float(y) for y in _BAND.findall(inner)]
+    terminal_h = min(bands, default=height)
 
     for t, pause in timed:
         if isinstance(pause, Pause) and pause.lines:
             parts.append(timed_group([(t, True), (t + pause.seconds, False)],
-                                     modal_markup(pause.lines, width, height, box)))
+                                     modal_markup(pause.lines, width, terminal_h, box)))
 
     # The new length: a loop grows by its pauses; a play-once SVG, or one that
     # never changed, also grows to show its last entry before a final hold.

@@ -51,6 +51,8 @@ def test_note_width_errs_wide():
     ("#000000", "fill:#fff;fill-opacity:0.1"),                # near black: lightened
     ("#f6f8fa", "fill:#000;fill-opacity:0.12"),               # light
     (None, "fill:#000;fill-opacity:0.38"), ("navy", "fill:#000;fill-opacity:0.38"),
+    ("#000", "fill:#fff;fill-opacity:0.1"), ("#FFF", "fill:#000;fill-opacity:0.12"),   # short forms
+    ("#000000ff", "fill:#fff;fill-opacity:0.1"), ("#fffa", "fill:#000;fill-opacity:0.12"),  # with alpha
 ])
 def test_band_style_follows_the_terminal_background(background, style):
     assert band_style(background) == style

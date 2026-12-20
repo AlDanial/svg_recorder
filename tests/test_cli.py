@@ -375,6 +375,21 @@ def test_annotate_honors_output_colors_gzip_and_html(tmp_path, monkeypatch):
     assert ">Hello</text>" in two and ">again</text>" in two and 'height="223"' in two
 
 
+@pytest.mark.parametrize("flags, box", [
+    ([], "fill:#1d2b3e;stroke:#5b8fc9"),
+    (["--footer-colors", "#303030", "#f0f0f0"], "fill:#303030;stroke:#f0f0f0;stroke-opacity:0.5"),
+])
+def test_annotate_colors(tmp_path, monkeypatch, flags, box):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["-a", str(_notes(tmp_path)), str(_svg_to_annotate(tmp_path)), *flags]) == 0
+    assert box in (tmp_path / "demo-annotated.svg").read_text()
+
+
+def test_the_keystroke_footer_keeps_its_default_colors(tmp_path):
+    svg = _svg_to_annotate(tmp_path, extra=["-f"]).read_text()
+    assert "#303030" in svg and "#1d2b3e" not in svg
+
+
 def test_annotate_warns_about_notes_after_the_end(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     source = _svg_to_annotate(tmp_path)
@@ -429,7 +444,7 @@ def test_annotate_with_sleeps_and_modals(tmp_path, monkeypatch, capsys):
     assert "left out 1 annotation(s)" in capsys.readouterr().err
     out = (tmp_path / "demo-annotated.svg").read_text()
     assert _loop_seconds(tmp_path / "demo-annotated.svg") == 9.55
-    assert re.findall(r'font-weight:bold;fill:#f0f0f0">([^<]+)</text>', out) == ["The Title", "second line"]
+    assert re.findall(r'font-weight:bold;fill:#e8f0fa">([^<]+)</text>', out) == ["The Title", "second line"]
     assert ">Hello</text>" in out and 'height="116"' in out
     assert ">The Title</text>" in (tmp_path / "demo-annotated.html").read_text()
 

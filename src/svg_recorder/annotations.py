@@ -14,8 +14,7 @@ from html import escape
 from pathlib import Path
 from typing import NamedTuple, Union
 
-from wcwidth import wcswidth
-
+from .boxes import custom_colors, modal_markup
 from .svgwriter import BASELINE
 from .svgformat import HOLD, Change, SvgError, Timing, fmt, split_timing, svg_element, timing_css
 
@@ -118,49 +117,6 @@ def load_annotations(path: str | Path) -> list[Entry]:
 
 _STYLE = re.compile(r"<style>(.*?)</style>", re.S)
 
-BACKDROP = "fill:#000;fill-opacity:0.45"
-
-
-def _text_width(line: str) -> int:
-    """Terminal cells the line takes up (wide characters count twice)."""
-    width = wcswidth(line)
-    return width if width >= 0 else len(line)
-
-
-def modal_markup(lines: tuple[str, ...], width: float, height: float,
-                 colors: tuple[str, str]) -> str:
-    """A rounded box in the middle of a width x height area, with the area dimmed behind it.
-
-    The box takes about a fifth of each dimension and grows to fit its text,
-    which is set large and wraps to stay within the area; the text shrinks if
-    it would otherwise not fit.
-    """
-    bg, fg = (escape(c, quote=True) for c in colors)
-    size = max(12, min(48, round(height * 0.06)))
-    while True:
-        advance, line_h = 0.6 * size, round(1.3 * size)
-        pad_x, pad_y = size, round(0.75 * size)
-        cols = max(1, int((0.9 * width - 2 * pad_x) / advance))
-        wrapped = [piece for line in lines for piece in (textwrap.wrap(line, cols) or [""])]
-        text_w = max(_text_width(line) for line in wrapped) * advance
-        box_w = min(max(0.2 * width, text_w + 2 * pad_x), 0.95 * width)
-        box_h = max(0.2 * height, len(wrapped) * line_h + 2 * pad_y)
-        if box_h <= 0.9 * height or size <= 10:
-            break
-        size -= 2
-    x, y = (width - box_w) / 2, (height - box_h) / 2
-    top = y + (box_h - len(wrapped) * line_h) / 2
-    out = [f'<rect width="{fmt(width)}" height="{fmt(height)}" style="{BACKDROP}"/>',
-           f'<rect x="{fmt(x)}" y="{fmt(y)}" width="{fmt(box_w)}" height="{fmt(box_h)}" '
-           f'rx="{round(size / 2)}" style="fill:{bg};stroke:{fg};stroke-width:2"/>']
-    for i, line in enumerate(wrapped):
-        if line:
-            out.append(f'<text x="{fmt(width / 2)}" y="{fmt(top + (i + 0.5) * line_h)}" '
-                       f'text-anchor="middle" dominant-baseline="central" '
-                       f'style="font-size:{size}px;font-weight:bold;fill:{fg}">'
-                       f'{escape(line, quote=False)}</text>')
-    return "".join(out)
-
 
 def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#303030", "#f0f0f0"),
                  cell: tuple[int, int] = CELL) -> str:
@@ -239,7 +195,7 @@ def annotate_svg(svg: str, entries: list[Entry], colors: tuple[str, str] = ("#30
     for t, pause in timed:
         if isinstance(pause, Pause) and pause.lines:
             parts.append(timed_group([(t, True), (t + pause.seconds, False)],
-                                     modal_markup(pause.lines, width, height, colors)))
+                                     modal_markup(pause.lines, width, height, custom_colors(*colors))))
 
     # The new length: a loop grows by its pauses; a play-once SVG, or one that
     # never changed, also grows to show its last entry before a final hold.

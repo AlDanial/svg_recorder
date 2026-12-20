@@ -276,30 +276,3 @@ def test_annotating_an_annotated_svg_moves_its_notes_and_modals_too():
         assert shown(twice, group_of(twice, "note")) == [(0.0, False), (2.0, True)]
         assert shown(twice, group_of(twice, "modal")) == [(0.0, False), (3.0, True), (5.0, False)]
         assert shown(twice, "t1") == [(0.0, False), (11.0, True)]
-
-
-def _boxes(markup):
-    return [tuple(float(v) for v in m) for m in
-            re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx', markup)]
-
-
-def test_a_modal_is_centered_and_about_a_fifth_of_the_area():
-    from svg_recorder.annotations import modal_markup
-    markup = modal_markup(("Hi",), 800, 476, ("#303030", "#f0f0f0"))
-    [(x, y, w, h)] = _boxes(markup)
-    assert (w, h) == (160, pytest.approx(95.2))               # 20% of each side
-    assert x + w / 2 == 400 and y + h / 2 == pytest.approx(238)
-    assert "font-size:29px;font-weight:bold" in markup
-
-
-def test_a_modal_grows_with_its_text_and_wraps_to_fit():
-    from svg_recorder.annotations import modal_markup
-    markup = modal_markup(("this is line 1", "this is line 2"), 800, 476, ("#303030", "#f0f0f0"))
-    [(x, y, w, h)] = _boxes(markup)
-    assert w > 160 and re.findall(r">([^<]+)</text>", markup) == ["this is line 1", "this is line 2"]
-    long = modal_markup(("word " * 80,), 800, 476, ("#303030", "#f0f0f0"))
-    [(x, y, w, h)] = _boxes(long)
-    assert w <= 0.95 * 800 and h <= 0.9 * 476 and long.count("<text") > 2
-    wide = modal_markup(("日本語",), 800, 476, ("#303030", "#f0f0f0"))
-    narrow = modal_markup(("abc",), 800, 476, ("#303030", "#f0f0f0"))
-    assert _boxes(wide)[0][2] >= _boxes(narrow)[0][2]         # wide characters count twice
